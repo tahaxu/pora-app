@@ -1,0 +1,253 @@
+import { INGREDIENT_DATABASE } from '../data/ingredients';
+import type {
+  AnalysisResult,
+  AnalyzedIngredient,
+  IngredientRecord,
+  SkinProfile,
+  VerdictTone,
+} from '../types/inci';
+
+const normalizeKey = (value: string): string =>
+  value
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[.*•]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+// Build fast lookup map from canonical INCI names and aliases.
+const LOOKUP_MAP = new Map<string, IngredientRecord>();
+
+for (const record of INGREDIENT_DATABASE) {
+  LOOKUP_MAP.set(normalizeKey(record.inciName), record);
+  for (const alias of record.aliases) {
+    LOOKUP_MAP.set(normalizeKey(alias), record);
+  }
+}
+
+export function parseIngredientList(rawText: string): string[] {
+  if (!rawText || !rawText.trim()) {
+    return [];
+  }
+
+  const stripped = rawText
+    .trim()
+    .replace(/^(ingredients|içindekiler|inci)\s*:\s*/i, '');
+
+  const parts = stripped.split(/[,;\n\r]+/);
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const part of parts) {
+    const cleaned = part
+      .trim()
+      .replace(/\.+$/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!cleaned) continue;
+
+    const dedupeKey = cleaned.toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+
+    seen.add(dedupeKey);
+    result.push(cleaned);
+  }
+
+  return result;
+}
+
+export function lookupIngredient(rawName: string): IngredientRecord | null {
+  const direct = normalizeKey(rawName);
+  if (!direct) return null;
+
+  const exactMatch = LOOKUP_MAP.get(direct);
+  if (exactMatch) return exactMatch;
+
+  // Try matching slash-separated INCI labels such as "Aqua / Water".
+  if (rawName.includes('/')) {
+    const segments = rawName.split('/');
+    for (const seg of segments) {
+      const candidate = normalizeKey(seg);
+      const match = LOOKUP_MAP.get(candidate);
+      if (match) return match;
+    }
+  }
+
+  // Try raw lowercased trimmed match (for names containing punctuation like "Alcohol Denat.").
+  const rawLower = rawName.toLowerCase().trim();
+  for (const record of INGREDIENT_DATABASE) {
+    if (record.inciName.toLowerCase() === rawLower) return record;
+    if (record.aliases.some((alias) => alias.toLowerCase() === rawLower)) {
+      return record;
+    }
+  }
+
+  return null;
+}
+
+export function analyzeIngredients(params: {
+  productName: string;
+  productMeta: string;
+  rawText: string;
+  profile: SkinProfile;
+}): AnalysisResult {
+  const { productName, productMeta, rawText, profile } = params;
+  const parsedNames = parseIngredientList(rawText);
+
+  const hasComedoneRiskFocus =
+    profile.concerns.includes('comedones') ||
+    profile.concerns.includes('inflammatory') ||
+    profile.skinType === 'oily' ||
+    profile.skinType === 'combination';
+  const hasFungalFocus = profile.concerns.includes('fungal');
+  const hasSensitivityFocus = profile.concerns.includes('sensitivity');
+
+  const analyzed: AnalyzedIngredient[] = [];
+  let deduction = 0;
+  let beneficialCount = 0;
+
+  let poreCloggerCount = 0;
+  let fungalTriggerCount = 0;
+  let irritantCount = 0;
+  let safeCount = 0;
+  let neutralCount = 0;
+
+  for (const rawName of parsedNames) {
+    const record = lookupIngredient(rawName);
+
+    if (!record) {
+      neutralCount += 1;
+      analyzed.push({
+        rawName,
+        displayName: rawName,
+        record: null,
+        status: 'neutral',
+        badgeLabel: 'Unlisted',
+        reason:
+          'Not yet included in the Phase 1 offline INCI dictionary. Treated as neutral.',
+        isBeneficialHighlight: false,
+      });
+      continue;
+    }
+
+    if (record.comedogenicRating >= 3 && hasComedoneRiskFocus) {
+      poreCloggerCount += 1;
+      const oilyBonus =
+        profile.skinType === 'oily' || profile.concerns.includes('comedones')
+          ? 2
+          : 0;
+      deduction += record.comedogenicRating * 5 + oilyBonus;
+
+      analyzed.push({
+        rawName,
+        displayName: record.inciName,
+        record,
+        status: 'pore_clogger',
+        badgeLabel: `${record.comedogenicRating}/5 Pore Clogger`,
+        reason: record.whyItAffectsYou,
+        isBeneficialHighlight: false,
+      });
+      continue;
+    }
+
+    if (record.fungalAcneTrigger && hasFungalFocus) {
+      fungalTriggerCount += 1;
+      deduction += 13;
+
+      analyzed.push({
+        rawName,
+        displayName: record.inciName,
+        record,
+        status: 'fungal_trigger',
+        badgeLabel: 'Fungal Trigger',
+        reason: record.whyItAffectsYou,
+        isBeneficialHighlight: false,
+      });
+      continue;
+    }
+
+    if (
+      record.irritationRisk === 'High' ||
+      (record.irritationRisk === 'Moderate' && hasSensitivityFocus)
+    ) {
+      irritantCount += 1;
+      deduction += record.irritationRisk === 'High' ? 18 : 10;
+
+      analyzed.push({
+        rawName,
+        displayName: record.inciName,
+        record,
+        status: 'irritant',
+        badgeLabel: 'Irritant Risk',
+        reason: record.whyItAffectsYou,
+        isBeneficialHighlight: false,
+      });
+      continue;
+    }
+
+    safeCount += 1;
+    if (record.highlightAsBeneficial) {
+      beneficialCount += 1;
+    }
+    analyzed.push({
+      rawName,
+      displayName: record.inciName,
+      record,
+      status: 'safe',
+      badgeLabel: 'Safe',
+      reason: record.quickVerdict,
+      isBeneficialHighlight: Boolean(record.highlightAsBeneficial),
+    });
+  }
+
+  const watchOut = analyzed.filter(
+    (item) =>
+      item.status === 'pore_clogger' ||
+      item.status === 'fungal_trigger' ||
+      item.status === 'irritant'
+  );
+  const safe = analyzed.filter((item) => item.status === 'safe');
+  const neutral = analyzed.filter((item) => item.status === 'neutral');
+
+  let score: number;
+  if (parsedNames.length === 0) {
+    score = 0;
+  } else if (watchOut.length === 0) {
+    score = Math.min(96, 86 + Math.min(10, beneficialCount * 2));
+  } else {
+    score = Math.max(12, Math.min(98, 100 - deduction));
+  }
+
+  let verdictLabel: string;
+  let verdictTone: VerdictTone;
+
+  if (score < 50) {
+    verdictLabel = 'Not a great match';
+    verdictTone = 'danger';
+  } else if (score < 75) {
+    verdictLabel = 'Use with caution';
+    verdictTone = 'warning';
+  } else {
+    verdictLabel = 'Great match';
+    verdictTone = 'safe';
+  }
+
+  return {
+    productName: productName.trim() || 'Scanned Product',
+    productMeta: productMeta.trim() || `${parsedNames.length} ingredients`,
+    totalCount: parsedNames.length,
+    score,
+    verdictLabel,
+    verdictTone,
+    poreCloggerCount,
+    fungalTriggerCount,
+    irritantCount,
+    safeCount,
+    neutralCount,
+    ingredients: analyzed,
+    watchOut,
+    safe,
+    neutral,
+  };
+}

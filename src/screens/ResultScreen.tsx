@@ -1,0 +1,740 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { IngredientDetailModal } from '../components/IngredientDetailModal';
+import { ScoreRing } from '../components/ScoreRing';
+import { SkinProfileModal } from '../components/SkinProfileModal';
+import { useSkinProfile } from '../context/SkinProfileContext';
+import type { RootStackParamList } from '../navigation/types';
+import { COLORS, RADIUS, SHADOW, SPACING } from '../theme/theme';
+import {
+  SKIN_CONCERN_LABELS,
+  SKIN_TYPE_LABELS,
+  type AnalyzedIngredient,
+} from '../types/inci';
+import { analyzeIngredients } from '../utils/analyzer';
+
+type Props = NativeStackScreenProps<RootStackParamList, 'Result'>;
+
+export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
+  const { productName, productMeta, rawIngredients } = route.params;
+  const { profile, setProfile } = useSkinProfile();
+
+  const [selectedIngredient, setSelectedIngredient] =
+    useState<AnalyzedIngredient | null>(null);
+  const [profileModalVisible, setProfileModalVisible] = useState(false);
+
+  const result = useMemo(
+    () =>
+      analyzeIngredients({
+        productName,
+        productMeta,
+        rawText: rawIngredients,
+        profile,
+      }),
+    [productName, productMeta, rawIngredients, profile]
+  );
+
+  const verdictBadgeColors =
+    result.verdictTone === 'danger'
+      ? {
+          bg: 'rgba(228, 94, 62, 0.16)',
+          border: 'rgba(228, 94, 62, 0.45)',
+          text: '#F79A84',
+          icon: 'warning-outline' as const,
+        }
+      : result.verdictTone === 'warning'
+        ? {
+            bg: 'rgba(217, 138, 43, 0.16)',
+            border: 'rgba(217, 138, 43, 0.45)',
+            text: '#F5C47B',
+            icon: 'alert-circle-outline' as const,
+          }
+        : {
+            bg: 'rgba(67, 186, 141, 0.16)',
+            border: 'rgba(67, 186, 141, 0.45)',
+            text: '#7EE2BC',
+            icon: 'checkmark-circle-outline' as const,
+          };
+
+  const warningSegmentCount = result.fungalTriggerCount + result.irritantCount;
+
+  const profileChipLabels = [
+    SKIN_TYPE_LABELS[profile.skinType],
+    ...profile.concerns.map((c) => SKIN_CONCERN_LABELS[c]),
+  ];
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <StatusBar style="dark" />
+
+      {/* Top Bar */}
+      <View style={styles.topBar}>
+        <TouchableOpacity
+          accessibilityLabel="Go back to Scan screen"
+          activeOpacity={0.82}
+          onPress={() => navigation.goBack()}
+          style={styles.iconCircleBtn}
+        >
+          <Ionicons name="chevron-back" size={20} color={COLORS.textPrimary} />
+        </TouchableOpacity>
+
+        <View style={styles.topCenter}>
+          <Text style={styles.topTitle} numberOfLines={1}>
+            {result.productName}
+          </Text>
+          <Text style={styles.topSubtitle} numberOfLines={1}>
+            {result.totalCount}{' '}
+            {result.totalCount === 1 ? 'ingredient' : 'ingredients'} • Scanned
+            just now
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          accessibilityLabel="Edit active skin profile filters"
+          activeOpacity={0.82}
+          onPress={() => setProfileModalVisible(true)}
+          style={styles.iconCircleBtn}
+        >
+          <Ionicons
+            name="options-outline"
+            size={19}
+            color={COLORS.textPrimary}
+          />
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Hero Dark Score Card */}
+        <View style={styles.heroCard}>
+          <View style={styles.heroTopRow}>
+            <ScoreRing score={result.score} tone={result.verdictTone} />
+
+            <View style={styles.heroRight}>
+              <View
+                style={[
+                  styles.verdictPill,
+                  {
+                    backgroundColor: verdictBadgeColors.bg,
+                    borderColor: verdictBadgeColors.border,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={verdictBadgeColors.icon}
+                  size={14}
+                  color={verdictBadgeColors.text}
+                />
+                <Text
+                  style={[
+                    styles.verdictPillText,
+                    { color: verdictBadgeColors.text },
+                  ]}
+                >
+                  {result.verdictLabel}
+                </Text>
+              </View>
+
+              <Text style={styles.heroDesc}>
+                Tailored for{' '}
+                <Text style={styles.heroDescStrong}>
+                  {SKIN_TYPE_LABELS[profile.skinType]}
+                </Text>{' '}
+                skin & active triggers:
+              </Text>
+
+              <TouchableOpacity
+                activeOpacity={0.82}
+                onPress={() => setProfileModalVisible(true)}
+                style={styles.profileChipsWrap}
+              >
+                {profileChipLabels.map((label) => (
+                  <View key={label} style={styles.profileChip}>
+                    <Text style={styles.profileChipText}>{label}</Text>
+                  </View>
+                ))}
+                <View style={styles.editChip}>
+                  <Ionicons
+                    name="pencil"
+                    size={10}
+                    color={COLORS.emeraldGlow}
+                  />
+                  <Text style={styles.editChipText}>Edit</Text>
+                </View>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <View style={styles.heroDivider} />
+
+          {/* Multi-segment breakdown bar */}
+          <View style={styles.segmentTrack}>
+            {result.poreCloggerCount > 0 && (
+              <View
+                style={[
+                  styles.segment,
+                  {
+                    flex: result.poreCloggerCount,
+                    backgroundColor: COLORS.coral,
+                  },
+                ]}
+              />
+            )}
+            {warningSegmentCount > 0 && (
+              <View
+                style={[
+                  styles.segment,
+                  {
+                    flex: warningSegmentCount,
+                    backgroundColor: COLORS.amber,
+                  },
+                ]}
+              />
+            )}
+            {result.safeCount > 0 && (
+              <View
+                style={[
+                  styles.segment,
+                  {
+                    flex: result.safeCount,
+                    backgroundColor: COLORS.emeraldGlow,
+                  },
+                ]}
+              />
+            )}
+            {result.neutralCount > 0 && (
+              <View
+                style={[
+                  styles.segment,
+                  {
+                    flex: result.neutralCount,
+                    backgroundColor: COLORS.neutralDot,
+                  },
+                ]}
+              />
+            )}
+          </View>
+
+          {/* Breakdown legend */}
+          <View style={styles.legendRow}>
+            <Text style={[styles.legendItem, { color: '#F79A84' }]}>
+              • {result.poreCloggerCount}{' '}
+              {result.poreCloggerCount === 1 ? 'Pore Clogger' : 'Pore Cloggers'}
+            </Text>
+            <Text style={[styles.legendItem, { color: '#F5C47B' }]}>
+              • {result.fungalTriggerCount}{' '}
+              {result.fungalTriggerCount === 1
+                ? 'Fungal Trigger'
+                : 'Fungal Triggers'}
+            </Text>
+            {result.irritantCount > 0 && (
+              <Text style={[styles.legendItem, { color: '#F7B48A' }]}>
+                • {result.irritantCount}{' '}
+                {result.irritantCount === 1 ? 'Irritant' : 'Irritants'}
+              </Text>
+            )}
+            <Text style={[styles.legendItem, { color: '#7EE2BC' }]}>
+              • {result.safeCount} Safe
+            </Text>
+            {result.neutralCount > 0 && (
+              <Text style={[styles.legendItem, { color: '#B7C4BE' }]}>
+                • {result.neutralCount} Unlisted
+              </Text>
+            )}
+          </View>
+        </View>
+
+        {/* Watch Out Section */}
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>
+            Watch out ({result.watchOut.length})
+          </Text>
+          {result.watchOut.length > 0 && (
+            <Text style={styles.tapHint}>Tap card to inspect →</Text>
+          )}
+        </View>
+
+        {result.watchOut.length > 0 ? (
+          <View style={styles.watchOutList}>
+            {result.watchOut.map((item, idx) => {
+              const isPoreOrIrritant =
+                item.status === 'pore_clogger' || item.status === 'irritant';
+              return (
+                <TouchableOpacity
+                  key={`${item.rawName}-${idx}`}
+                  activeOpacity={0.82}
+                  onPress={() => setSelectedIngredient(item)}
+                  style={[
+                    styles.watchOutCard,
+                    {
+                      borderColor: isPoreOrIrritant
+                        ? COLORS.coralBorder
+                        : COLORS.amberBorder,
+                    },
+                  ]}
+                >
+                  <View style={styles.watchOutTopRow}>
+                    <Text style={styles.watchOutName} numberOfLines={1}>
+                      {item.displayName}
+                    </Text>
+                    <View
+                      style={[
+                        styles.watchBadge,
+                        {
+                          backgroundColor: isPoreOrIrritant
+                            ? COLORS.coralSoft
+                            : COLORS.amberSoft,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.watchBadgeText,
+                          {
+                            color: isPoreOrIrritant
+                              ? COLORS.coralText
+                              : COLORS.amberText,
+                          },
+                        ]}
+                      >
+                        {item.badgeLabel}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.watchOutReason}>
+                    <Text style={styles.watchOutReasonLabel}>
+                      Why it affects you:{' '}
+                    </Text>
+                    {item.reason}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : (
+          <View style={styles.allClearCard}>
+            <Ionicons
+              name="checkmark-circle-outline"
+              size={22}
+              color={COLORS.emerald}
+            />
+            <View style={styles.allClearTextWrap}>
+              <Text style={styles.allClearTitle}>
+                No triggers detected for your profile
+              </Text>
+              <Text style={styles.allClearBody}>
+                None of the recognized ingredients match your active pore-clogging,
+                fungal acne, or irritation filters.
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {/* Safe Section */}
+        <View style={[styles.sectionHeaderRow, styles.sectionGap]}>
+          <Text style={styles.sectionTitle}>Safe ({result.safe.length})</Text>
+          {result.safe.length > 0 && (
+            <Text style={styles.tapHintMuted}>Tap any chip</Text>
+          )}
+        </View>
+
+        {result.safe.length > 0 ? (
+          <View style={styles.chipsWrap}>
+            {result.safe.map((item, idx) => (
+              <TouchableOpacity
+                key={`${item.rawName}-${idx}`}
+                activeOpacity={0.8}
+                onPress={() => setSelectedIngredient(item)}
+                style={styles.safeChip}
+              >
+                <View style={styles.safeDot} />
+                <Text style={styles.safeChipText}>{item.displayName}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : (
+          <Text style={styles.emptySectionText}>
+            No safe recognized ingredients found in this list.
+          </Text>
+        )}
+
+        {/* Unlisted / Neutral Section */}
+        {result.neutral.length > 0 && (
+          <>
+            <View style={[styles.sectionHeaderRow, styles.sectionGap]}>
+              <Text style={styles.sectionTitle}>
+                Unlisted / Neutral ({result.neutral.length})
+              </Text>
+            </View>
+            <View style={styles.chipsWrap}>
+              {result.neutral.map((item, idx) => (
+                <TouchableOpacity
+                  key={`${item.rawName}-${idx}`}
+                  activeOpacity={0.8}
+                  onPress={() => setSelectedIngredient(item)}
+                  style={styles.neutralChip}
+                >
+                  <View style={styles.neutralDot} />
+                  <Text style={styles.neutralChipText}>{item.displayName}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </>
+        )}
+
+        {/* Bottom CTA */}
+        <TouchableOpacity
+          activeOpacity={0.88}
+          onPress={() => navigation.goBack()}
+          style={styles.scanAgainBtn}
+        >
+          <Ionicons name="scan-outline" size={18} color={COLORS.textOnDark} />
+          <Text style={styles.scanAgainText}>Scan Another Product</Text>
+        </TouchableOpacity>
+
+        <Text style={styles.disclaimerText}>
+          Phase 1 offline clinical reference • Not medical advice.
+        </Text>
+      </ScrollView>
+
+      <IngredientDetailModal
+        ingredient={selectedIngredient}
+        visible={selectedIngredient !== null}
+        onClose={() => setSelectedIngredient(null)}
+      />
+
+      <SkinProfileModal
+        visible={profileModalVisible}
+        profile={profile}
+        onApply={setProfile}
+        onClose={() => setProfileModalVisible(false)}
+      />
+    </SafeAreaView>
+  );
+};
+
+const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.creamBg,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    gap: SPACING.sm,
+  },
+  iconCircleBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.cardWhite,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SHADOW,
+  },
+  topCenter: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  topTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  topSubtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: COLORS.textMuted,
+    marginTop: 2,
+  },
+  scrollContent: {
+    paddingHorizontal: SPACING.lg,
+    paddingBottom: SPACING.xxl,
+  },
+  heroCard: {
+    backgroundColor: COLORS.forestCard,
+    borderRadius: RADIUS.xxl,
+    padding: SPACING.lg,
+    marginBottom: SPACING.xl,
+    ...SHADOW,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.lg,
+  },
+  heroRight: {
+    flex: 1,
+    gap: 8,
+  },
+  verdictPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+  },
+  verdictPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  heroDesc: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: COLORS.textOnDarkMuted,
+  },
+  heroDescStrong: {
+    fontWeight: '700',
+    color: COLORS.textOnDark,
+  },
+  profileChipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  profileChip: {
+    backgroundColor: COLORS.forestSurface,
+    borderWidth: 1,
+    borderColor: COLORS.forestBorder,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  profileChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textOnDark,
+  },
+  editChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: 'rgba(67, 186, 141, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(67, 186, 141, 0.35)',
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  editChipText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: COLORS.emeraldGlow,
+  },
+  heroDivider: {
+    height: 1,
+    backgroundColor: COLORS.forestBorder,
+    marginVertical: SPACING.md,
+  },
+  segmentTrack: {
+    flexDirection: 'row',
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+    backgroundColor: COLORS.forestTrack,
+    gap: 2,
+  },
+  segment: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  legendRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 10,
+  },
+  legendItem: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.sm,
+  },
+  sectionGap: {
+    marginTop: SPACING.xl,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  tapHint: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.emeraldText,
+  },
+  tapHintMuted: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: COLORS.textMuted,
+  },
+  watchOutList: {
+    gap: SPACING.sm,
+  },
+  watchOutCard: {
+    backgroundColor: COLORS.cardWhite,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1.3,
+    padding: SPACING.md,
+    ...SHADOW,
+  },
+  watchOutTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    marginBottom: 6,
+  },
+  watchOutName: {
+    flex: 1,
+    fontSize: 15,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  watchBadge: {
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  watchBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  watchOutReason: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: COLORS.textSecondary,
+  },
+  watchOutReasonLabel: {
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  allClearCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    backgroundColor: COLORS.safeSoft,
+    borderWidth: 1,
+    borderColor: COLORS.safeBorder,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.lg,
+  },
+  allClearTextWrap: {
+    flex: 1,
+  },
+  allClearTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.emeraldText,
+    marginBottom: 2,
+  },
+  allClearBody: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: COLORS.textSecondary,
+  },
+  chipsWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+  },
+  safeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.cardWhite,
+    borderWidth: 1,
+    borderColor: COLORS.safeBorder,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  safeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: COLORS.safeGreen,
+  },
+  safeChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  neutralChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.neutralSoft,
+    borderWidth: 1,
+    borderColor: COLORS.neutralBorder,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  neutralDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: COLORS.neutralDot,
+  },
+  neutralChipText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.neutralText,
+  },
+  emptySectionText: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    fontStyle: 'italic',
+  },
+  scanAgainBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.forestCard,
+    borderRadius: RADIUS.xl,
+    paddingVertical: 15,
+    marginTop: SPACING.xxl,
+  },
+  scanAgainText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.textOnDark,
+  },
+  disclaimerText: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    marginTop: SPACING.md,
+  },
+});
