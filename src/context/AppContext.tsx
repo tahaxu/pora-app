@@ -30,7 +30,6 @@ interface PersistedState {
   isPro: boolean;
   proPlan: ProPlan;
   shelf: ShelfProduct[];
-  geminiApiKey: string;
   dynamicIngredients: Record<string, IngredientRecord>;
 }
 
@@ -57,7 +56,6 @@ interface AppContextValue {
   geminiApiKey: string;
   dynamicIngredients: Record<string, IngredientRecord>;
   setProfile: (next: SkinProfile) => void;
-  setGeminiApiKey: (key: string) => void;
   mergeDynamicIngredients: (records: IngredientRecord[]) => void;
   completeOnboarding: () => void;
   resetOnboarding: () => void;
@@ -70,7 +68,7 @@ interface AppContextValue {
 
 const ENV_GEMINI_KEY =
   typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_GEMINI_API_KEY
-    ? process.env.EXPO_PUBLIC_GEMINI_API_KEY
+    ? process.env.EXPO_PUBLIC_GEMINI_API_KEY.trim()
     : '';
 
 const DEFAULT_PERSISTED: PersistedState = {
@@ -79,15 +77,14 @@ const DEFAULT_PERSISTED: PersistedState = {
   isPro: false,
   proPlan: 'yearly',
   shelf: INITIAL_SHELF_PRODUCTS,
-  geminiApiKey: ENV_GEMINI_KEY,
   dynamicIngredients: {},
 };
 
 const AppContext = createContext<AppContextValue>({
   hydrated: false,
   ...DEFAULT_PERSISTED,
+  geminiApiKey: ENV_GEMINI_KEY,
   setProfile: () => undefined,
-  setGeminiApiKey: () => undefined,
   mergeDynamicIngredients: () => undefined,
   completeOnboarding: () => undefined,
   resetOnboarding: () => undefined,
@@ -141,11 +138,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
               Array.isArray(parsed.shelf) && parsed.shelf.length > 0
                 ? parsed.shelf
                 : INITIAL_SHELF_PRODUCTS,
-            geminiApiKey:
-              typeof parsed.geminiApiKey === 'string' &&
-              parsed.geminiApiKey.trim()
-                ? parsed.geminiApiKey.trim()
-                : ENV_GEMINI_KEY,
             dynamicIngredients:
               parsed.dynamicIngredients &&
               typeof parsed.dynamicIngredients === 'object'
@@ -187,13 +179,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const setProfile = useCallback(
     (nextProfile: SkinProfile) => {
       updateState((prev) => ({ ...prev, profile: nextProfile }));
-    },
-    [updateState]
-  );
-
-  const setGeminiApiKey = useCallback(
-    (key: string) => {
-      updateState((prev) => ({ ...prev, geminiApiKey: key.trim() }));
     },
     [updateState]
   );
@@ -329,10 +314,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       isPro: state.isPro,
       proPlan: state.proPlan,
       shelf: state.shelf,
-      geminiApiKey: state.geminiApiKey,
+      geminiApiKey: ENV_GEMINI_KEY,
       dynamicIngredients: state.dynamicIngredients,
       setProfile,
-      setGeminiApiKey,
       mergeDynamicIngredients,
       completeOnboarding,
       resetOnboarding,
@@ -346,7 +330,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       hydrated,
       state,
       setProfile,
-      setGeminiApiKey,
       mergeDynamicIngredients,
       completeOnboarding,
       resetOnboarding,

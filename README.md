@@ -1,22 +1,22 @@
 # PoreCheck — Clinical INCI AI
 
-**PoreCheck**, Android, iOS ve Web (**Vercel**) uyumlu, **Expo SDK 58 + React Native + TypeScript** ile geliştirilmiş cilt bakım içerik (INCI) analiz uygulamasıdır.
+**PoreCheck**, Android, iOS ve Web (**Vercel**) uyumlu, **Expo SDK 58 + React Native + TypeScript** ile geliştirilmiş cilt bakım içerik analiz uygulamasıdır.
 
 ## Özellikler
 - **Gerçek Gemini Vision OCR:** Fotoğraftaki `INGREDIENTS / İÇİNDEKİLER` listesini yüksek doğrulukla okur; içerik listesi olmayan fotoğraflarda hata verir.
-- **Sıfır `Unlisted` & Sahte İçerik Engelleme:** Yerel **101** maddelik INCI sözlüğünde bulunmayan maddeler Gemini AI tarafından doğrulanır. Gerçek kozmetik bileşeni olmayan ifadeler reddedilir; gerçek bileşenler klinik puan ve açıklamalarla önbelleğe kaydedilir.
+- **Esnek AI İçerik Analizi & Sıfır `Unlisted`:** Resmi INCI adı girilmesi zorunlu değildir. Yerel **101** maddelik sözlük dışındaki tüm gerçek kozmetik/cilt bakım bileşenleri (İngilizce, Türkçe, yaygın isimler, `1,2-Hexanediol` gibi virgüllü kimyasal adlar, `*` organik dipnotlu veya `%` oranlı ifadeler) Gemini AI ile çözümlenip klinik olarak puanlanır; `F.I.L.` / `12M` gibi ambalaj gürültüsü temizlenir ve alakasız/sahte ifadeler reddedilir.
+- **AI Destekli Ingredient Search:** `Search` ekranı yerel sözlük dışında kalan herhangi bir cilt bakım içeriğini (INCI, İngilizce veya Türkçe) Gemini AI ile analiz ederek tam klinik kart olarak sunar ve cihazda önbelleğe alır.
 - **İsteğe Bağlı Marka/Ürün Fotoğrafı:** `Scan` ekranında kullanıcı marka ve ürün adını girerse resmi ürün fotoğrafı çevrimiçi aranıp **Result** ve **My Shelf** ekranlarında gösterilir.
 - **Markalı Açılış Ekranı & İkonlar:** `#0D2B20` koyu orman yeşili **PoreCheck** ikon seti ve Android 12+ uyumlu `expo-splash-screen`.
 
 ## Ortam Değişkeni (`EXPO_PUBLIC_GEMINI_API_KEY`)
 
-Güvenlik için API anahtarı GitHub deposuna gömülmez. Kullanmak için:
-- **Uygulama içi:** `Profile → AI Vision Scanner` bölümüne yapıştırın.
+Güvenlik için API anahtarı herkese açık GitHub deposuna gömülmez ve Profil ekranında anahtar giriş kutusu bulunmaz. Çalıştırmak için:
 - **Vercel Web:** *Project Settings → Environment Variables* içine `EXPO_PUBLIC_GEMINI_API_KEY` ekleyin ve **Redeploy** yapın.
 - **EAS Android APK:** Expo / EAS *Environment Variables* içine `EXPO_PUBLIC_GEMINI_API_KEY` ekleyin, ardından:
   ```bash
   npx eas-cli@latest build -p android --profile preview
   ```
-- Yerel geliştirme için `.env.example` dosyasını `.env.local` olarak kopyalayıp anahtarınızı girin.
+- **Yerel geliştirme:** `.env.local` içine `EXPO_PUBLIC_GEMINI_API_KEY=...` tanımlayın (Git'e gönderilmez).
 
 Detaylı ekran akışı için [PLAN.md](./PLAN.md) dosyasına bakabilirsiniz.

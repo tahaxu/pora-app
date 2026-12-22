@@ -93,7 +93,7 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                     ]}
                   >
                     <Text style={[styles.scorePillText, { color: scorePillText }]}>
-                      {record ? `${record.safetyScore}/100` : 'Unlisted'}
+                      {record ? `${record.safetyScore}/100` : 'Pending'}
                     </Text>
                   </View>
                   <TouchableOpacity
@@ -251,14 +251,12 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                       />
                     </View>
                     <Text style={styles.unlistedTitle}>
-                      Not in Phase 1 Offline Dictionary
+                      Ingredient Details Unavailable
                     </Text>
                     <Text style={styles.unlistedBody}>
-                      “{ingredient.displayName}” was detected cleanly in your
-                      pasted INCI list, but is not yet cataloged in the local
-                      45+ ingredient database bundled for Expo Go. It is
-                      currently treated as neutral so it does not artificially
-                      penalize your score.
+                      Detailed clinical data for “{ingredient.displayName}” is
+                      not loaded yet. Re-analyze the product with an active
+                      connection to score it dynamically with PoreCheck AI.
                     </Text>
                   </View>
                 )}

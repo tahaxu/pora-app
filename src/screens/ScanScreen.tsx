@@ -282,17 +282,20 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
         }
       }
 
+      const finalRawIngredients = prep.cleanedRawText || rawIngredients;
+      const finalCount = parseIngredientList(finalRawIngredients).length;
+
       const finalName = trimmedName || trimmedBrand || 'Scanned Product';
       const finalBrand = trimmedBrand || undefined;
       const finalCategory = inferCategory(`${finalBrand || ''} ${finalName}`);
-      const finalMeta = `${parsedCount} ${parsedCount === 1 ? 'ingredient' : 'ingredients'}`;
+      const finalMeta = `${finalCount} ${finalCount === 1 ? 'ingredient' : 'ingredients'}`;
 
       const saved = saveToShelf({
         name: finalName,
         brand: finalBrand,
         category: finalCategory,
         meta: finalMeta,
-        rawIngredients,
+        rawIngredients: finalRawIngredients,
         photoUri: capturedPhotoUri ?? undefined,
         officialImageUrl,
         matchSource,
@@ -308,6 +311,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
         officialImageUrl: saved.officialImageUrl,
         matchSource: saved.matchSource,
         shelfItemId: saved.id,
+        initialRecords: prep.newRecords,
       });
     } catch {
       setErrorMessage(
@@ -798,8 +802,8 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                 <View style={styles.viewfinderFooter}>
                   <Text style={styles.viewfinderCaption}>
                     {geminiApiKey
-                      ? 'Gemini Vision OCR & strict INCI verification active'
-                      : 'Add your Gemini API key in Profile → AI Vision Scanner for full OCR'}
+                      ? 'AI Vision OCR & ingredient analysis active'
+                      : 'AI OCR requires EXPO_PUBLIC_GEMINI_API_KEY in this build'}
                   </Text>
                 </View>
               </View>
@@ -837,7 +841,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
 
                 <View style={styles.pasteHeaderRow}>
                   <Text style={styles.pasteFieldLabel}>
-                    PASTE INCI INGREDIENT LIST
+                    PASTE INGREDIENT LIST
                   </Text>
                   <TouchableOpacity
                     onPress={handleClearPaste}
@@ -856,7 +860,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                   }}
                   multiline
                   textAlignVertical="top"
-                  placeholder="Paste INCI ingredients separated by commas, e.g. Aqua, Glycerin, Niacinamide, Ceramide NP..."
+                  placeholder="Paste skincare ingredients (INCI, English, or Turkish), e.g. Aqua, Glycerin, Niacinamide, Gül Suyu..."
                   placeholderTextColor={COLORS.textMuted}
                   style={styles.inciInput}
                   autoCapitalize="none"
@@ -864,8 +868,9 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                 />
 
                 <Text style={styles.pasteTip}>
-                  Tip: Every ingredient is verified against real cosmetic INCI
-                  records. Non-existent or invalid names will show an error.
+                  Tip: Enter any skincare or cosmetic ingredients (INCI,
+                  English, or Turkish). PoreCheck AI scores every ingredient
+                  dynamically.
                 </Text>
               </View>
             )}

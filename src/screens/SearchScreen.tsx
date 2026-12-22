@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,45 +11,220 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useApp } from '../context/AppContext';
 import { INGREDIENT_DATABASE } from '../data/ingredients';
+import { searchIngredientWithGemini } from '../services/geminiService';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
 import type { IngredientRecord } from '../types/inci';
+import { normalizeIngredientKey } from '../utils/analyzer';
 
 const FEATURED_IDS = ['dimethicone', 'isopropyl-myristate', 'niacinamide'];
 
 export const SearchScreen: React.FC = () => {
+  const { geminiApiKey, dynamicIngredients, mergeDynamicIngredients } = useApp();
+
   const [query, setQuery] = useState('dimethicone');
   const [selectedId, setSelectedId] = useState<string>('dimethicone');
 
-  const trimmed = query.trim().toLowerCase();
+  const [isSearchingAi, setIsSearchingAi] = useState(false);
+  const [aiResolvedForQuery, setAiResolvedForQuery] = useState<{
+    queryKey: string;
+    record: IngredientRecord;
+  } | null>(null);
+  const [aiNotFound, setAiNotFound] = useState<{
+    queryKey: string;
+    reason: string;
+  } | null>(null);
+  const [aiError, setAiError] = useState<{
+    queryKey: string;
+    message: string;
+  } | null>(null);
+
+  const requestSeqRef = useRef(0);
+  const lastAutoQueriedRef = useRef<string>('');
+
+  const trimmedRaw = query.trim();
+  const trimmed = trimmedRaw.toLowerCase();
+  const normalizedQuery = normalizeIngredientKey(trimmedRaw);
+
+  const allKnownIngredients = useMemo<IngredientRecord[]>(() => {
+    const seenIds = new Set<string>();
+    const seenKeys = new Set<string>();
+    const combined: IngredientRecord[] = [];
+
+    const addUnique = (item: IngredientRecord) => {
+      const key = normalizeIngredientKey(item.inciName);
+      if (seenIds.has(item.id) || (key && seenKeys.has(key))) return;
+      seenIds.add(item.id);
+      if (key) seenKeys.add(key);
+      combined.push(item);
+    };
+
+    for (const item of INGREDIENT_DATABASE) addUnique(item);
+    for (const item of Object.values(dynamicIngredients)) addUnique(item);
+
+    return combined;
+  }, [dynamicIngredients]);
 
   const matches = useMemo<IngredientRecord[]>(() => {
     if (!trimmed) {
       const featured = FEATURED_IDS.map((id) =>
-        INGREDIENT_DATABASE.find((item) => item.id === id)
+        allKnownIngredients.find((item) => item.id === id)
       ).filter((item): item is IngredientRecord => Boolean(item));
-      const rest = INGREDIENT_DATABASE.filter(
-        (item) => !FEATURED_IDS.includes(item.id)
-      ).slice(0, 12);
+      const rest = allKnownIngredients
+        .filter((item) => !FEATURED_IDS.includes(item.id))
+        .slice(0, 12);
       return [...featured, ...rest];
     }
 
-    return INGREDIENT_DATABASE.filter(
-      (item) =>
-        item.inciName.toLowerCase().includes(trimmed) ||
-        item.category.toLowerCase().includes(trimmed) ||
-        item.aliases.some((alias) => alias.toLowerCase().includes(trimmed))
-    );
-  }, [trimmed]);
+    return allKnownIngredients.filter((item) => {
+      const inciLower = item.inciName.toLowerCase();
+      const catLower = item.category.toLowerCase();
+      const normInci = normalizeIngredientKey(item.inciName);
+      return (
+        inciLower.includes(trimmed) ||
+        catLower.includes(trimmed) ||
+        (normalizedQuery.length > 0 && normInci.includes(normalizedQuery)) ||
+        item.aliases.some((alias) => {
+          const aliasLower = alias.toLowerCase();
+          return (
+            aliasLower.includes(trimmed) ||
+            (normalizedQuery.length > 0 &&
+              normalizeIngredientKey(alias).includes(normalizedQuery))
+          );
+        })
+      );
+    });
+  }, [allKnownIngredients, trimmed, normalizedQuery]);
+
+  const hasExactLocalMatch = useMemo(() => {
+    if (!trimmed) return true;
+    return allKnownIngredients.some((item) => {
+      if (item.inciName.toLowerCase() === trimmed) return true;
+      if (
+        normalizedQuery.length > 0 &&
+        normalizeIngredientKey(item.inciName) === normalizedQuery
+      ) {
+        return true;
+      }
+      return item.aliases.some((alias) => {
+        if (alias.toLowerCase() === trimmed) return true;
+        return (
+          normalizedQuery.length > 0 &&
+          normalizeIngredientKey(alias) === normalizedQuery
+        );
+      });
+    });
+  }, [allKnownIngredients, trimmed, normalizedQuery]);
+
+  const triggerAiLookup = useCallback(
+    async (rawQuery: string) => {
+      const cleaned = rawQuery.trim();
+      const key = cleaned.toLowerCase();
+      if (cleaned.length < 2) return;
+
+      const seq = requestSeqRef.current + 1;
+      requestSeqRef.current = seq;
+      lastAutoQueriedRef.current = key;
+
+      setIsSearchingAi(true);
+      setAiNotFound(null);
+      setAiError(null);
+
+      try {
+        const res = await searchIngredientWithGemini(cleaned, geminiApiKey);
+        if (requestSeqRef.current !== seq) return;
+
+        if (!res.ok) {
+          setAiError({ queryKey: key, message: res.error });
+          return;
+        }
+
+        if (!res.found) {
+          setAiResolvedForQuery(null);
+          setAiNotFound({ queryKey: key, reason: res.reason });
+          return;
+        }
+
+        mergeDynamicIngredients([res.record]);
+        setAiResolvedForQuery({ queryKey: key, record: res.record });
+        setSelectedId(res.record.id);
+      } catch {
+        if (requestSeqRef.current !== seq) return;
+        setAiError({
+          queryKey: key,
+          message:
+            'Could not reach PoreCheck AI. Check your internet connection and try again.',
+        });
+      } finally {
+        if (requestSeqRef.current === seq) {
+          setIsSearchingAi(false);
+        }
+      }
+    },
+    [geminiApiKey, mergeDynamicIngredients]
+  );
+
+  // Clear stale AI states when query changes.
+  useEffect(() => {
+    if (aiResolvedForQuery && aiResolvedForQuery.queryKey !== trimmed) {
+      setAiResolvedForQuery(null);
+    }
+    if (aiNotFound && aiNotFound.queryKey !== trimmed) {
+      setAiNotFound(null);
+    }
+    if (aiError && aiError.queryKey !== trimmed) {
+      setAiError(null);
+    }
+    if (trimmed.length < 3) {
+      lastAutoQueriedRef.current = '';
+      setIsSearchingAi(false);
+    }
+  }, [trimmed, aiResolvedForQuery, aiNotFound, aiError]);
+
+  // Automatic debounced AI lookup when local search returns 0 matches.
+  useEffect(() => {
+    if (trimmed.length < 3 || matches.length > 0) return;
+    if (lastAutoQueriedRef.current === trimmed) return;
+
+    const timer = setTimeout(() => {
+      void triggerAiLookup(trimmedRaw);
+    }, 650);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [trimmed, trimmedRaw, matches.length, triggerAiLookup]);
 
   const activeRecord = useMemo<IngredientRecord | null>(() => {
+    if (aiResolvedForQuery && aiResolvedForQuery.queryKey === trimmed) {
+      return aiResolvedForQuery.record;
+    }
     const inMatches = matches.find((item) => item.id === selectedId);
     if (inMatches) return inMatches;
     return matches[0] ?? null;
-  }, [matches, selectedId]);
+  }, [aiResolvedForQuery, trimmed, matches, selectedId]);
+
+  const showAskAiChip = trimmedRaw.length >= 2 && !hasExactLocalMatch;
+  const activeNotFound =
+    aiNotFound && aiNotFound.queryKey === trimmed ? aiNotFound : null;
+  const activeError = aiError && aiError.queryKey === trimmed ? aiError : null;
 
   const handleSelectChip = (record: IngredientRecord) => {
     setSelectedId(record.id);
+    if (aiResolvedForQuery && aiResolvedForQuery.record.id !== record.id) {
+      setAiResolvedForQuery(null);
+    }
+  };
+
+  const handleClear = () => {
+    requestSeqRef.current += 1;
+    lastAutoQueriedRef.current = '';
+    setQuery('');
+    setIsSearchingAi(false);
+    setAiResolvedForQuery(null);
+    setAiNotFound(null);
+    setAiError(null);
   };
 
   const scoreTone =
@@ -96,32 +272,74 @@ export const SearchScreen: React.FC = () => {
           <TextInput
             value={query}
             onChangeText={(text) => setQuery(text)}
-            placeholder="Search INCI (e.g. dimethicone, retinol)..."
+            placeholder="Search any ingredient (e.g. bakuchiol, gül suyu, retinol)..."
             placeholderTextColor={COLORS.textMuted}
             style={styles.searchInput}
             autoCapitalize="none"
             autoCorrect={false}
             returnKeyType="search"
+            onSubmitEditing={() => {
+              if (trimmedRaw.length >= 2) {
+                void triggerAiLookup(trimmedRaw);
+              }
+            }}
           />
           {query.length > 0 && (
             <TouchableOpacity
               accessibilityLabel="Clear search"
-              onPress={() => setQuery('')}
+              onPress={handleClear}
               hitSlop={8}
               style={styles.clearBtn}
             >
               <Ionicons name="close" size={16} color={COLORS.textSecondary} />
             </TouchableOpacity>
           )}
+          {trimmedRaw.length >= 2 && (
+            <TouchableOpacity
+              accessibilityLabel="Search with AI"
+              onPress={() => void triggerAiLookup(trimmedRaw)}
+              disabled={isSearchingAi}
+              hitSlop={6}
+              style={styles.aiSearchBtn}
+            >
+              {isSearchingAi ? (
+                <ActivityIndicator size="small" color={COLORS.textOnDark} />
+              ) : (
+                <Ionicons
+                  name="sparkles"
+                  size={15}
+                  color={COLORS.textOnDark}
+                />
+              )}
+            </TouchableOpacity>
+          )}
         </View>
 
-        {/* Quick / Matching Chips */}
-        {matches.length > 0 && (
+        {/* Quick / Matching Chips + Ask AI Chip */}
+        {(matches.length > 0 || showAskAiChip) && (
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.chipsScroll}
           >
+            {showAskAiChip && (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={() => void triggerAiLookup(trimmedRaw)}
+                disabled={isSearchingAi}
+                style={styles.askAiChip}
+              >
+                <Ionicons
+                  name="sparkles"
+                  size={13}
+                  color={COLORS.emeraldText}
+                />
+                <Text style={styles.askAiChipText}>
+                  Ask AI: “{trimmedRaw}”
+                </Text>
+              </TouchableOpacity>
+            )}
+
             {matches.map((item) => {
               const active = activeRecord?.id === item.id;
               return (
@@ -142,9 +360,29 @@ export const SearchScreen: React.FC = () => {
           </ScrollView>
         )}
 
-        {/* Active Ingredient Clinical Detail Card */}
-        {activeRecord ? (
+        {/* Loading State for AI Search */}
+        {isSearchingAi && !activeRecord ? (
+          <View style={styles.emptyCard}>
+            <ActivityIndicator size="large" color={COLORS.emerald} />
+            <Text style={styles.emptyTitle}>
+              Analyzing “{trimmedRaw}” with PoreCheck AI...
+            </Text>
+            <Text style={styles.emptyBody}>
+              Evaluating comedogenicity, fungal acne risk, irritation potential,
+              and clinical benefits.
+            </Text>
+          </View>
+        ) : activeRecord ? (
           <View style={styles.detailsWrap}>
+            {isSearchingAi && (
+              <View style={styles.inlineLoadingBanner}>
+                <ActivityIndicator size="small" color={COLORS.emeraldText} />
+                <Text style={styles.inlineLoadingText}>
+                  Asking PoreCheck AI about “{trimmedRaw}”...
+                </Text>
+              </View>
+            )}
+
             <View style={styles.summaryCard}>
               <View style={styles.summaryHeader}>
                 <View style={styles.summaryTitleCol}>
@@ -289,26 +527,59 @@ export const SearchScreen: React.FC = () => {
               </View>
             )}
           </View>
-        ) : (
+        ) : activeError ? (
+          <View style={styles.emptyCard}>
+            <Ionicons
+              name="alert-circle-outline"
+              size={30}
+              color={COLORS.coral}
+            />
+            <Text style={styles.emptyTitle}>AI search unavailable</Text>
+            <Text style={styles.emptyBody}>{activeError.message}</Text>
+            <TouchableOpacity
+              style={styles.resetBtn}
+              onPress={() => void triggerAiLookup(trimmedRaw)}
+            >
+              <Text style={styles.resetBtnText}>Retry with AI</Text>
+            </TouchableOpacity>
+          </View>
+        ) : activeNotFound ? (
           <View style={styles.emptyCard}>
             <Ionicons
               name="search-outline"
               size={30}
               color={COLORS.textMuted}
             />
-            <Text style={styles.emptyTitle}>No matching ingredients</Text>
-            <Text style={styles.emptyBody}>
-              Try searching for a common INCI name like “niacinamide”,
-              “isopropyl myristate”, “salicylic acid”, or “squalane”.
-            </Text>
-            <TouchableOpacity
-              style={styles.resetBtn}
-              onPress={() => setQuery('')}
-            >
+            <Text style={styles.emptyTitle}>No cosmetic ingredient found</Text>
+            <Text style={styles.emptyBody}>{activeNotFound.reason}</Text>
+            <TouchableOpacity style={styles.resetBtn} onPress={handleClear}>
               <Text style={styles.resetBtnText}>
-                Browse all {INGREDIENT_DATABASE.length} ingredients
+                Browse popular ingredients
               </Text>
             </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.emptyCard}>
+            <Ionicons
+              name="sparkles-outline"
+              size={30}
+              color={COLORS.emerald}
+            />
+            <Text style={styles.emptyTitle}>Search any ingredient</Text>
+            <Text style={styles.emptyBody}>
+              Type any skincare or cosmetic ingredient in English or Turkish
+              (e.g. “bakuchiol”, “tranexamic acid”, “çay ağacı yağı”).
+            </Text>
+            {trimmedRaw.length >= 2 && (
+              <TouchableOpacity
+                style={styles.resetBtn}
+                onPress={() => void triggerAiLookup(trimmedRaw)}
+              >
+                <Text style={styles.resetBtnText}>
+                  Analyze “{trimmedRaw}” with AI
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
       </ScrollView>
@@ -364,9 +635,50 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  aiSearchBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: COLORS.forestCard,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   chipsScroll: {
     gap: SPACING.sm,
     paddingBottom: SPACING.md,
+  },
+  askAiChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.emeraldSoft,
+    borderWidth: 1,
+    borderColor: COLORS.safeBorder,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+  },
+  askAiChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: COLORS.emeraldText,
+  },
+  inlineLoadingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.emeraldSoft,
+    borderWidth: 1,
+    borderColor: COLORS.safeBorder,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 9,
+  },
+  inlineLoadingText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: COLORS.emeraldText,
   },
   chip: {
     backgroundColor: COLORS.cardWhite,

@@ -22,7 +22,7 @@ import {
   SKIN_TYPE_LABELS,
   type AnalyzedIngredient,
 } from '../types/inci';
-import { analyzeIngredients } from '../utils/analyzer';
+import { analyzeIngredients, normalizeIngredientKey } from '../utils/analyzer';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Result'>;
 
@@ -37,6 +37,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
     officialImageUrl,
     matchSource,
     shelfItemId,
+    initialRecords,
   } = route.params;
   const {
     profile,
@@ -60,6 +61,22 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
     return findShelfItem(productName);
   }, [shelf, shelfItemId, productName, findShelfItem]);
 
+  const mergedExtraRecords = useMemo(() => {
+    if (!initialRecords || initialRecords.length === 0) {
+      return dynamicIngredients;
+    }
+    const merged = { ...dynamicIngredients };
+    for (const rec of initialRecords) {
+      const canonicalKey = normalizeIngredientKey(rec.inciName);
+      if (canonicalKey) merged[canonicalKey] = rec;
+      for (const alias of rec.aliases) {
+        const aliasKey = normalizeIngredientKey(alias);
+        if (aliasKey) merged[aliasKey] = rec;
+      }
+    }
+    return merged;
+  }, [dynamicIngredients, initialRecords]);
+
   const result = useMemo(
     () =>
       analyzeIngredients({
@@ -67,9 +84,9 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         productMeta,
         rawText: rawIngredients,
         profile,
-        extraRecords: dynamicIngredients,
+        extraRecords: mergedExtraRecords,
       }),
-    [productName, productMeta, rawIngredients, profile, dynamicIngredients]
+    [productName, productMeta, rawIngredients, profile, mergedExtraRecords]
   );
 
   const displayBrand = brand || savedEntry?.brand;

@@ -1,4 +1,5 @@
 import type { IngredientRecord, IrritationRisk } from '../types/inci';
+import { normalizeIngredientKey } from '../utils/analyzer';
 
 const GEMINI_MODELS = [
   'gemini-3.1-flash-lite',
@@ -51,7 +52,8 @@ async function callGeminiJson<T>(params: {
       ok: false,
       error: {
         kind: 'auth',
-        message: 'Gemini API key is missing.',
+        message:
+          'AI service is not configured for this build. Add EXPO_PUBLIC_GEMINI_API_KEY to your environment variables.',
       },
     };
   }
@@ -86,7 +88,7 @@ async function callGeminiJson<T>(params: {
           error: {
             kind: 'auth',
             message:
-              'Invalid or unauthorized Gemini API key. Check your key in Profile → AI Vision Scanner.',
+              'AI service authorization failed. Please verify the EXPO_PUBLIC_GEMINI_API_KEY configuration.',
           },
         };
       }
@@ -150,12 +152,13 @@ export async function extractIngredientsFromImageWithGemini(
   apiKey: string
 ): Promise<GeminiOcrExtractionResult> {
   const prompt =
-    'Inspect this image strictly for a real cosmetic or skincare INCI INGREDIENTS list (e.g., labeled INGREDIENTS, İÇİNDEKİLER, INGRÉDIENTS, INGREDIENTES, ZUTATEN, or a clear full comma-separated list of cosmetic chemicals on a back label). ' +
+    'Inspect this image for a real cosmetic or skincare ingredients list in ANY language (e.g., labeled INGREDIENTS, İÇİNDEKİLER, INGRÉDIENTS, INGREDIENTES, ZUTATEN, or a clear full comma-separated list of skincare/cosmetic ingredients on a back label). ' +
     'Rules: ' +
     '1. If the image is a front-of-bottle label with only marketing claims (such as "with 3 essential ceramides & hyaluronic acid"), a selfie, a random object, a receipt, or too blurry to read actual ingredients, return hasIngredients=false and ingredients=[]. ' +
-    '2. If a real ingredients list is visible, transcribe EVERY visible ingredient verbatim in exact order, rejoining hyphenated line breaks (e.g. "Niacina-\\nmide" -> "Niacinamide"). ' +
-    '3. Strip headers ("INGREDIENTS:", "İÇİNDEKİLER:"), trailing "Made in...", usage directions, warnings, batch codes, URLs, and barcodes. ' +
-    '4. Do NOT guess or return brand/product names. ' +
+    '2. If a real ingredients list is visible, transcribe EVERY visible ingredient in exact order, rejoining hyphenated line breaks (e.g. "Niacina-\\nmide" -> "Niacinamide"). ' +
+    '3. Keep chemical locant commas intact inside a single ingredient string (e.g. "1,2-Hexanediol", "1,3-Propanediol"). ' +
+    '4. Strip headers ("INGREDIENTS:", "İÇİNDEKİLER:"), organic footnote asterisks (*, **), "+/-" markers, legend notes ("*from organic farming"), trailing "Made in...", usage directions, warnings, PAO ("12M", "24M"), volume ("50ml"), batch/F.I.L. codes, URLs, and barcodes. ' +
+    '5. Do NOT guess or return brand/product names. ' +
     'Return ONLY valid JSON: {"hasIngredients": boolean, "reason": string, "ingredients": string[]}.';
 
   const result = await callGeminiJson<{
@@ -205,6 +208,7 @@ export async function extractIngredientsFromImageWithGemini(
 
 interface RawGeminiIngredientItem {
   input?: string;
+  status?: 'valid' | 'label_noise' | 'invalid';
   isRealCosmeticIngredient?: boolean;
   inciName?: string;
   category?: string;
@@ -245,9 +249,53 @@ const slugifyId = (name: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '') || `ing-${Date.now()}`;
 
+function toIngredientRecord(
+  match: RawGeminiIngredientItem,
+  originalQuery: string
+): IngredientRecord {
+  const inciName = (match.inciName || originalQuery).trim();
+  const aliasCandidates = [
+    originalQuery.trim().toLowerCase(),
+    normalizeIngredientKey(originalQuery),
+    inciName.toLowerCase(),
+    normalizeIngredientKey(inciName),
+  ];
+
+  const aliases = Array.from(new Set(aliasCandidates.filter(Boolean)));
+
+  return {
+    id: `ai-${slugifyId(inciName)}`,
+    inciName,
+    aliases,
+    category: (match.category || 'Cosmetic ingredient').trim(),
+    safetyScore: normalizeSafetyScore(match.safetyScore),
+    comedogenicRating: normalizeComedogenic(match.comedogenicRating),
+    fungalAcneTrigger: Boolean(match.fungalAcneTrigger),
+    irritationRisk: normalizeIrritation(match.irritationRisk),
+    whyItAffectsYou: (
+      match.whyItAffectsYou ||
+      'Evaluated dynamically against your skin type and acne trigger filters.'
+    ).trim(),
+    quickVerdict: (
+      match.quickVerdict ||
+      'Real skincare/cosmetic ingredient evaluated dynamically by PoreCheck AI.'
+    ).trim(),
+    bestFor: Array.isArray(match.bestFor)
+      ? match.bestFor.filter((x) => typeof x === 'string' && x.trim())
+      : [],
+    watchOutIf: Array.isArray(match.watchOutIf)
+      ? match.watchOutIf.filter((x) => typeof x === 'string' && x.trim())
+      : [],
+    keyBenefits: Array.isArray(match.keyBenefits)
+      ? match.keyBenefits.filter((x) => typeof x === 'string' && x.trim())
+      : [],
+  };
+}
+
 export interface GeminiValidationResult {
   ok: boolean;
   validRecords: IngredientRecord[];
+  ignoredNoise: string[];
   invalidNames: string[];
   error?: string;
 }
@@ -257,10 +305,11 @@ export async function validateAndEnrichIngredientsWithGemini(
   apiKey: string
 ): Promise<GeminiValidationResult> {
   if (ingredientNames.length === 0) {
-    return { ok: true, validRecords: [], invalidNames: [] };
+    return { ok: true, validRecords: [], ignoredNoise: [], invalidNames: [] };
   }
 
   const validRecords: IngredientRecord[] = [];
+  const ignoredNoise: string[] = [];
   const invalidNames: string[] = [];
   const BATCH_SIZE = 25;
 
@@ -268,91 +317,158 @@ export async function validateAndEnrichIngredientsWithGemini(
     const batch = ingredientNames.slice(i, i + BATCH_SIZE);
 
     const prompt =
-      'You are a clinical cosmetic chemist evaluating candidate strings as real cosmetic/skincare INCI ingredients. ' +
+      'You are a clinical cosmetic chemist evaluating candidate strings as skincare or cosmetic ingredients. ' +
       `Input list: ${JSON.stringify(batch)}\n` +
       'Rules: ' +
-      '1. Be STRICT about validation: random gibberish (e.g. "asdasd123"), everyday non-cosmetic objects or Turkish/English words that are not cosmetic ingredients (e.g. "araba lastigi", "kalem", "hello world"), pure numbers, or invented fake chemical names MUST have isRealCosmeticIngredient=false. ' +
-      '2. Recognize legitimate INCI names, bilingual slash labels (e.g. "AQUA/WATER"), botanical extracts, polymers, crosspolymers, colorants (CI 77891, etc.), preservatives, and minor 1-letter OCR typos of real cosmetic ingredients (mapping inciName to the canonical INCI name). ' +
-      '3. For every real ingredient (isRealCosmeticIngredient=true), assign accurate dermatological metadata: ' +
+      '1. Inputs do NOT need to be formal INCI names. Accept ANY real cosmetic, skincare, haircare, botanical, herbal, vitamin, mineral, acid, oil, butter, extract, peptide, ferment, polymer, surfactant, emulsifier, preservative, UV filter, colorant (CI 77891 etc.), fragrance component, concentration-annotated active (e.g. "Niacinamide 5%"), or common-language / Turkish / multilingual ingredient name (e.g. "Su", "Gliserin", "B5 Vitamini", "Hyaluronik Asit", "Gül Suyu", "Çay Ağacı Yağı", "Aloe Vera", "Shea Butter", "Snail Mucin", "Bakuchiol", "Tranexamic Acid", "1,2-Hexanediol", "C12-15 Alkyl Benzoate"). ' +
+      '2. Tolerate minor OCR spelling typos on real ingredients by mapping "inciName" to the clean standard cosmetic or INCI name. ' +
+      '3. Classify EVERY input item with "status": ' +
+      '- "valid": Any real skincare/cosmetic/botanical/chemical/common ingredient (INCI or non-INCI, any language). ' +
+      '- "label_noise": Non-ingredient packaging/label metadata that leaked from OCR (e.g. batch codes like "F.I.L. D215085/2", "Code F.I.L.", "Made in France", "12M", "24M", "50ml", "Organic", "May Contain", marketing taglines, footnote disclaimers). ' +
+      '- "invalid": Obvious non-ingredient gibberish, random keyboard mashing (e.g. "asdasd123", "xyz999"), or completely unrelated everyday objects/words (e.g. "araba", "araba lastigi", "kalem", "bilgisayar", "hello world", "pizza"). ' +
+      '4. Return exactly one result object per input string in the exact same order, copying "input" verbatim. ' +
+      '5. For every "valid" item, assign accurate dermatological metadata: ' +
       'safetyScore MUST be an integer from 0 to 100 (90-98 very safe hydrators/solvents, 75-89 safe/mild, 50-65 fungal acne triggers or moderate irritants, 15-45 strong pore cloggers or harsh irritants). ' +
       'comedogenicRating MUST be integer 0-5. ' +
       'fungalAcneTrigger MUST be true for esters/fatty acids/polysorbates/stearates/distearates/oleates/most plant oils that feed Malassezia yeast (false for squalane, pure MCT, silicones, mineral oil, petrolatum, glycols, water, ceramides, hyaluronic acid, niacinamide). ' +
-      'Return ONLY valid JSON: {"results": [{"input": string, "isRealCosmeticIngredient": boolean, "inciName": string, "category": string, "safetyScore": number, "comedogenicRating": 0|1|2|3|4|5, "fungalAcneTrigger": boolean, "irritationRisk": "Very Low"|"Low"|"Moderate"|"High", "whyItAffectsYou": string, "quickVerdict": string, "bestFor": string[], "watchOutIf": string[], "keyBenefits": string[]}]}.';
+      'whyItAffectsYou: 1-2 clear clinical sentences. quickVerdict: 1-2 clear TL;DR sentences. bestFor: 2-4 short tags. watchOutIf: 1-3 concise bullets. keyBenefits: 2-4 concise bullets. ' +
+      'Return ONLY valid JSON: {"results": [{"input": string, "status": "valid"|"label_noise"|"invalid", "isRealCosmeticIngredient": boolean, "inciName": string, "category": string, "safetyScore": number, "comedogenicRating": 0|1|2|3|4|5, "fungalAcneTrigger": boolean, "irritationRisk": "Very Low"|"Low"|"Moderate"|"High", "whyItAffectsYou": string, "quickVerdict": string, "bestFor": string[], "watchOutIf": string[], "keyBenefits": string[]}]}.';
 
     const res = await callGeminiJson<{ results?: RawGeminiIngredientItem[] }>({
       apiKey,
       parts: [{ text: prompt }],
-      timeoutMs: 28000,
+      timeoutMs: 30000,
     });
 
     if (!res.ok) {
       return {
         ok: false,
         validRecords: [],
+        ignoredNoise: [],
         invalidNames: [],
         error: res.error.message,
       };
     }
 
     const returned = Array.isArray(res.data.results) ? res.data.results : [];
-    const byInput = new Map<string, RawGeminiIngredientItem>();
+    const byExact = new Map<string, RawGeminiIngredientItem>();
+    const byNormalized = new Map<string, RawGeminiIngredientItem>();
+
     for (const row of returned) {
       if (row.input) {
-        byInput.set(row.input.trim().toLowerCase(), row);
+        const lower = row.input.trim().toLowerCase();
+        if (lower && !byExact.has(lower)) byExact.set(lower, row);
+        const norm = normalizeIngredientKey(row.input);
+        if (norm && !byNormalized.has(norm)) byNormalized.set(norm, row);
       }
     }
 
     for (let idx = 0; idx < batch.length; idx++) {
       const original = batch[idx];
-      const match = byInput.get(original.trim().toLowerCase()) ?? returned[idx];
+      const exactKey = original.trim().toLowerCase();
+      const normKey = normalizeIngredientKey(original);
 
-      if (!match || !match.isRealCosmeticIngredient) {
+      const match =
+        byExact.get(exactKey) ??
+        byNormalized.get(normKey) ??
+        (returned.length === batch.length ? returned[idx] : undefined);
+
+      if (!match) {
         invalidNames.push(original);
         continue;
       }
 
-      const inciName = (match.inciName || original).trim();
-      const aliases = Array.from(
-        new Set(
-          [original.trim().toLowerCase(), inciName.toLowerCase()].filter(
-            Boolean
-          )
-        )
-      );
+      const status =
+        match.status ??
+        (match.isRealCosmeticIngredient ? 'valid' : 'invalid');
 
-      validRecords.push({
-        id: `ai-${slugifyId(inciName)}`,
-        inciName,
-        aliases,
-        category: (match.category || 'Cosmetic ingredient').trim(),
-        safetyScore: normalizeSafetyScore(match.safetyScore),
-        comedogenicRating: normalizeComedogenic(match.comedogenicRating),
-        fungalAcneTrigger: Boolean(match.fungalAcneTrigger),
-        irritationRisk: normalizeIrritation(match.irritationRisk),
-        whyItAffectsYou: (
-          match.whyItAffectsYou ||
-          'Evaluated dynamically against your skin type and acne trigger filters.'
-        ).trim(),
-        quickVerdict: (
-          match.quickVerdict ||
-          'Real cosmetic INCI ingredient evaluated by clinical AI.'
-        ).trim(),
-        bestFor: Array.isArray(match.bestFor)
-          ? match.bestFor.filter((x) => typeof x === 'string' && x.trim())
-          : [],
-        watchOutIf: Array.isArray(match.watchOutIf)
-          ? match.watchOutIf.filter((x) => typeof x === 'string' && x.trim())
-          : [],
-        keyBenefits: Array.isArray(match.keyBenefits)
-          ? match.keyBenefits.filter((x) => typeof x === 'string' && x.trim())
-          : [],
-      });
+      if (status === 'label_noise') {
+        ignoredNoise.push(original);
+        continue;
+      }
+
+      if (status !== 'valid') {
+        invalidNames.push(original);
+        continue;
+      }
+
+      validRecords.push(toIngredientRecord(match, original));
     }
   }
 
   return {
     ok: true,
     validRecords,
+    ignoredNoise,
     invalidNames,
+  };
+}
+
+export type GeminiIngredientSearchResult =
+  | { ok: true; found: true; record: IngredientRecord }
+  | { ok: true; found: false; reason: string }
+  | { ok: false; error: string };
+
+export async function searchIngredientWithGemini(
+  query: string,
+  apiKey: string
+): Promise<GeminiIngredientSearchResult> {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return {
+      ok: true,
+      found: false,
+      reason: 'Please enter a skincare or cosmetic ingredient name.',
+    };
+  }
+
+  const prompt =
+    `You are a clinical cosmetic chemist evaluating a user search query: ${JSON.stringify(trimmed)}\n` +
+    'Rules: ' +
+    '1. The query does NOT need to be a formal INCI name. Accept ANY real skincare, cosmetic, haircare, botanical, herbal, vitamin, mineral, acid, oil, butter, extract, peptide, ferment, polymer, surfactant, emulsifier, preservative, UV filter, colorant, chemical, or common-language / Turkish / English / multilingual ingredient name (e.g. "Bakuchiol", "Tranexamic Acid", "1,2-Hexanediol", "Gül Suyu", "Çay Ağacı Yağı", "B5 Vitamini", "Hyaluronik Asit", "Snail Mucin"). Tolerate minor spelling typos. ' +
+    '2. Set "found": false ONLY if the query is obvious gibberish (e.g. "asdasd123") or an unrelated non-cosmetic word/object (e.g. "araba lastigi", "kalem", "pizza"). ' +
+    '3. If "found": true, provide accurate dermatological metadata: ' +
+    'inciName: clean standard cosmetic or INCI name. ' +
+    'category: concise role (e.g. "Retinol alternative", "Soothing botanical extract", "Humectant"). ' +
+    'safetyScore: integer from 0 to 100 (90-98 very safe, 75-89 safe/mild, 50-65 caution/fungal trigger, 15-45 strong pore clogger or harsh irritant). ' +
+    'comedogenicRating: integer 0-5. ' +
+    'fungalAcneTrigger: true for Malassezia-feeding esters/fatty acids/polysorbates/most plant oils, false otherwise. ' +
+    'irritationRisk: "Very Low" | "Low" | "Moderate" | "High". ' +
+    'whyItAffectsYou: 1-2 clear clinical sentences. ' +
+    'quickVerdict: 1-2 clear TL;DR sentences. ' +
+    'bestFor: 2-4 short tags. ' +
+    'watchOutIf: 1-3 concise bullets. ' +
+    'keyBenefits: 2-4 concise bullets. ' +
+    'Return ONLY valid JSON: {"found": boolean, "reason": string, "inciName": string, "category": string, "safetyScore": number, "comedogenicRating": 0|1|2|3|4|5, "fungalAcneTrigger": boolean, "irritationRisk": "Very Low"|"Low"|"Moderate"|"High", "whyItAffectsYou": string, "quickVerdict": string, "bestFor": string[], "watchOutIf": string[], "keyBenefits": string[]}.';
+
+  const res = await callGeminiJson<
+    RawGeminiIngredientItem & { found?: boolean; reason?: string }
+  >({
+    apiKey,
+    parts: [{ text: prompt }],
+    timeoutMs: 22000,
+  });
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: res.error.message,
+    };
+  }
+
+  if (!res.data.found) {
+    return {
+      ok: true,
+      found: false,
+      reason:
+        res.data.reason?.trim() ||
+        `"${trimmed}" does not appear to be a recognized skincare or cosmetic ingredient.`,
+    };
+  }
+
+  return {
+    ok: true,
+    found: true,
+    record: toIngredientRecord(res.data, trimmed),
   };
 }

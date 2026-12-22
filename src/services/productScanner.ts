@@ -18,6 +18,8 @@ export interface ExtractIngredientsOutcome {
 export interface PrepareIngredientsOutcome {
   ok: boolean;
   newRecords: IngredientRecord[];
+  cleanedRawText?: string;
+  ignoredNoise?: string[];
   invalidNames?: string[];
   error?: string;
 }
@@ -259,16 +261,15 @@ export async function extractIngredientsFromPhoto(params: {
 function isObviouslyInvalidToken(name: string): boolean {
   const trimmed = name.trim();
   if (trimmed.length < 2) return true;
-  if (/^\d[\d\s.,\-/]*$/.test(trimmed)) return true;
   if (/www\.|https?:|\.com\b/i.test(trimmed)) return true;
-  if (/[!?@#$%^*=<>]/.test(trimmed)) return true;
+  if (!/[A-Za-zÀ-ÖØ-öø-ÿÇçĞğİıÖöŞşÜü]/.test(trimmed)) return true;
   return false;
 }
 
 /**
  * Validates every ingredient before navigating to ResultScreen.
- * Ensures ZERO "Unlisted" items: unknown ingredients are strictly validated
- * and clinically scored by Gemini, and fake/non-existent ingredients return an error.
+ * Accepts real skincare/cosmetic ingredients in any language (INCI or non-INCI),
+ * drops packaging/OCR noise, ensures ZERO "Unlisted" items, and rejects obvious gibberish.
  */
 export async function prepareIngredientsForAnalysis(params: {
   rawText: string;
@@ -287,17 +288,17 @@ export async function prepareIngredientsForAnalysis(params: {
     };
   }
 
-  const obviouslyInvalid = parsedNames.filter(isObviouslyInvalidToken);
-  if (obviouslyInvalid.length > 0) {
+  const candidateNames = parsedNames.filter((name) => !isObviouslyInvalidToken(name));
+
+  if (candidateNames.length === 0) {
     return {
       ok: false,
       newRecords: [],
-      invalidNames: obviouslyInvalid,
-      error: `Unrecognized or invalid ingredient(s): ${obviouslyInvalid.join(', ')}. Please enter real cosmetic INCI ingredients only.`,
+      error: 'Please enter real skincare or cosmetic ingredients.',
     };
   }
 
-  const unknowns = parsedNames.filter(
+  const unknowns = candidateNames.filter(
     (name) => !lookupIngredient(name, existingDynamicRecords)
   );
 
@@ -305,6 +306,7 @@ export async function prepareIngredientsForAnalysis(params: {
     return {
       ok: true,
       newRecords: [],
+      cleanedRawText: candidateNames.join(', '),
     };
   }
 
@@ -313,11 +315,11 @@ export async function prepareIngredientsForAnalysis(params: {
       ok: false,
       newRecords: [],
       error:
-        'Add your Gemini API key in Profile → AI Vision Scanner (or set EXPO_PUBLIC_GEMINI_API_KEY) to verify and score ingredients outside the offline dictionary.',
+        'AI ingredient analysis requires EXPO_PUBLIC_GEMINI_API_KEY to be configured for this build.',
     };
   }
 
-  onProgress?.(`Verifying ${unknowns.length} ingredient(s) with AI...`);
+  onProgress?.(`Analyzing ${unknowns.length} ingredient(s) with AI...`);
   const validation = await validateAndEnrichIngredientsWithGemini(
     unknowns,
     geminiApiKey
@@ -329,7 +331,7 @@ export async function prepareIngredientsForAnalysis(params: {
       newRecords: [],
       error:
         validation.error ||
-        'Could not verify unknown ingredients online. Please check your internet connection and Gemini API key in Profile → AI Vision Scanner.',
+        'Could not analyze ingredients online. Please check your internet connection and try again.',
     };
   }
 
@@ -338,12 +340,30 @@ export async function prepareIngredientsForAnalysis(params: {
       ok: false,
       newRecords: [],
       invalidNames: validation.invalidNames,
-      error: `Unrecognized or invalid ingredient(s): ${validation.invalidNames.join(', ')}. Please enter real cosmetic INCI ingredients only.`,
+      error: `Unrecognized or non-cosmetic ingredient(s): ${validation.invalidNames.join(', ')}. Please enter real skincare or cosmetic ingredients.`,
+    };
+  }
+
+  const noiseSet = new Set(
+    validation.ignoredNoise.map((item) => item.trim().toLowerCase())
+  );
+  const finalValidNames = candidateNames.filter(
+    (name) => !noiseSet.has(name.trim().toLowerCase())
+  );
+
+  if (finalValidNames.length === 0) {
+    return {
+      ok: false,
+      newRecords: [],
+      error:
+        'No real skincare or cosmetic ingredients were found. Please enter or scan a valid ingredient list.',
     };
   }
 
   return {
     ok: true,
     newRecords: validation.validRecords,
+    cleanedRawText: finalValidNames.join(', '),
+    ignoredNoise: validation.ignoredNoise,
   };
 }

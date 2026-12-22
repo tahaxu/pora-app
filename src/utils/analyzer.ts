@@ -7,11 +7,38 @@ import type {
   VerdictTone,
 } from '../types/inci';
 
+export function isCosmeticLabelNoise(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return true;
+  if (/^(?:code\s*)?f\.?i\.?l\.?\b/i.test(trimmed)) return true;
+  if (/^[a-z]?\d{5,}(?:\/\d+)?$/i.test(trimmed)) return true;
+  if (/^(?:batch|lot|ref|code)\s*[:#-]?\s*[a-z0-9\/-]+$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^\d+\s*m$/i.test(trimmed)) return true;
+  if (/^e?\s*\d+(?:[.,]\d+)?\s*(?:ml|g|gr|oz|fl\.?\s*oz)\.?$/i.test(trimmed)) {
+    return true;
+  }
+  if (
+    /^(?:\*+\s*)?(?:from\s+)?(?:organic|natural|certified\s+organic|essential\s+oil)/i.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
+  if (/^(?:may\s+contain|peut\s+contenir|içerebilir|icerebilir)\s*:?$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^\+\/-$/.test(trimmed)) return true;
+  return false;
+}
+
 export const normalizeIngredientKey = (value: string): string =>
   value
     .toLowerCase()
     .replace(/\([^)]*\)/g, ' ')
-    .replace(/[.*•]+/g, ' ')
+    .replace(/\b\d+(?:[.,]\d+)?\s*%/g, ' ')
+    .replace(/[*†‡•·▪●.]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -30,22 +57,38 @@ export function parseIngredientList(rawText: string): string[] {
     return [];
   }
 
-  const stripped = rawText
+  let stripped = rawText
     .trim()
-    .replace(/^(ingredients|içindekiler|icindekiler|inci)\s*:\s*/i, '');
+    .replace(
+      /^(?:active\s+|inactive\s+)?(?:ingredients|içindekiler|icindekiler|ingrédients|ingredientes|ingredienti|zutaten|inci(?:\s+list)?)\s*[:：\-]?\s*/i,
+      ''
+    );
 
-  const parts = stripped.split(/[,;\n\r]+/);
+  // Protect chemical locant commas (e.g. 1,2-Hexanediol, 1,2,6-Hexanetriol) before splitting.
+  const CHEM_COMMA = '__CHEM_COMMA__';
+  while (/(\d),(\d)/.test(stripped)) {
+    stripped = stripped.replace(/(\d),(\d)/g, `$1${CHEM_COMMA}$2`);
+  }
+
+  const parts = stripped.split(/[,;\n\r•·▪●]+/);
   const seen = new Set<string>();
   const result: string[] = [];
 
   for (const part of parts) {
-    const cleaned = part
+    const restored = part.replace(new RegExp(CHEM_COMMA, 'g'), ',');
+    const cleaned = restored
       .trim()
-      .replace(/\.+$/, '')
+      .replace(/[*†‡]+/g, '')
+      .replace(/^\[\s*\+\/-\s*/i, '')
+      .replace(/^\+\/-\s*/i, '')
+      .replace(/^(?:may\s+contain|peut\s+contenir|içerebilir|icerebilir)\s*:\s*/i, '')
+      .replace(/^[\[\s]+|[\]\s]+$/g, '')
+      .replace(/[.:;]+$/, '')
       .replace(/\s+/g, ' ')
       .trim();
 
     if (!cleaned) continue;
+    if (isCosmeticLabelNoise(cleaned)) continue;
 
     const dedupeKey = cleaned.toLowerCase();
     if (seen.has(dedupeKey)) continue;
