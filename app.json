@@ -7,11 +7,6 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0D2B20"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.tahaxu.porecheck"
@@ -48,7 +43,8 @@
           "cameraPermission": "Allow PoreCheck to use your camera to scan skincare ingredient labels.",
           "recordAudioAndroid": false
         }
-      ]
+      ],
+      "expo-font"
     ],
     "extra": {
       "eas": {
