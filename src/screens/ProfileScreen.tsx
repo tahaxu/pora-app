@@ -15,7 +15,11 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { LegalModal } from '../components/LegalModal';
-import { FREE_SCAN_LIMIT, useApp } from '../context/AppContext';
+import {
+  FREE_SCAN_LIMIT,
+  FREE_SEARCH_LIMIT,
+  useApp,
+} from '../context/AppContext';
 import {
   SUPPORTED_LANGUAGES,
   concernLabel,
@@ -37,6 +41,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
     isPro,
     proPlan,
     freeScansRemaining,
+    freeSearchesRemaining,
     restorePurchases,
     resetOnboarding,
     clearAllData,
@@ -67,8 +72,10 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
       ? t('profile.proActiveYearly')
       : t('profile.proActivePlan', { plan: localizedPlan })
     : t('profile.proFree', {
-        remaining: freeScansRemaining,
-        limit: FREE_SCAN_LIMIT,
+        scans: freeScansRemaining,
+        scanLimit: FREE_SCAN_LIMIT,
+        searches: freeSearchesRemaining,
+        searchLimit: FREE_SEARCH_LIMIT,
       });
 
   const handleRestore = () => {

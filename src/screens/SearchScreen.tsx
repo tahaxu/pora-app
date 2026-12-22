@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,13 +9,18 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { BlurView } from 'expo-blur';
 import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useApp } from '../context/AppContext';
+import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import type { CompositeScreenProps } from '@react-navigation/native';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { FREE_SEARCH_LIMIT, useApp } from '../context/AppContext';
 import { INGREDIENT_DATABASE } from '../data/ingredients';
 import { irritationLabel, useI18n } from '../i18n';
 import { useLocalizedIngredient } from '../i18n/ingredientTranslation';
+import type { MainTabParamList, RootStackParamList } from '../navigation/types';
 import { searchIngredientWithGemini } from '../services/geminiService';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
 import type { IngredientRecord } from '../types/inci';
@@ -22,12 +28,26 @@ import { normalizeIngredientKey } from '../utils/analyzer';
 
 const FEATURED_IDS = ['dimethicone', 'isopropyl-myristate', 'niacinamide'];
 
-export const SearchScreen: React.FC = () => {
-  const { geminiApiKey, dynamicIngredients, mergeDynamicIngredients } = useApp();
+type Props = CompositeScreenProps<
+  BottomTabScreenProps<MainTabParamList, 'Search'>,
+  NativeStackScreenProps<RootStackParamList>
+>;
+
+export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
+  const {
+    geminiApiKey,
+    dynamicIngredients,
+    mergeDynamicIngredients,
+    isPro,
+    freeSearchesRemaining,
+    canSearchFreely,
+    isSearchUnlocked,
+    recordIngredientSearch,
+  } = useApp();
   const { t, languageName } = useI18n();
 
-  const [query, setQuery] = useState('dimethicone');
-  const [selectedId, setSelectedId] = useState<string>('dimethicone');
+  const [query, setQuery] = useState(route.params?.initialQuery ?? '');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const [isSearchingAi, setIsSearchingAi] = useState(false);
   const [aiResolvedForQuery, setAiResolvedForQuery] = useState<{
@@ -49,6 +69,18 @@ export const SearchScreen: React.FC = () => {
   const trimmedRaw = query.trim();
   const trimmed = trimmedRaw.toLowerCase();
   const normalizedQuery = normalizeIngredientKey(trimmedRaw);
+
+  const openSearchPaywall = useCallback(() => {
+    navigation.navigate('Paywall', { mode: 'limit', limitSource: 'search' });
+  }, [navigation]);
+
+  const selectAndTrackIngredient = useCallback(
+    (record: IngredientRecord) => {
+      recordIngredientSearch(record.id);
+      setSelectedId(record.id);
+    },
+    [recordIngredientSearch]
+  );
 
   const allKnownIngredients = useMemo<IngredientRecord[]>(() => {
     const seenIds = new Set<string>();
@@ -100,25 +132,29 @@ export const SearchScreen: React.FC = () => {
     });
   }, [allKnownIngredients, trimmed, normalizedQuery]);
 
-  const hasExactLocalMatch = useMemo(() => {
-    if (!trimmed) return true;
-    return allKnownIngredients.some((item) => {
-      if (item.inciName.toLowerCase() === trimmed) return true;
-      if (
-        normalizedQuery.length > 0 &&
-        normalizeIngredientKey(item.inciName) === normalizedQuery
-      ) {
-        return true;
-      }
-      return item.aliases.some((alias) => {
-        if (alias.toLowerCase() === trimmed) return true;
-        return (
+  const exactLocalMatch = useMemo<IngredientRecord | null>(() => {
+    if (!trimmed) return null;
+    return (
+      allKnownIngredients.find((item) => {
+        if (item.inciName.toLowerCase() === trimmed) return true;
+        if (
           normalizedQuery.length > 0 &&
-          normalizeIngredientKey(alias) === normalizedQuery
-        );
-      });
-    });
+          normalizeIngredientKey(item.inciName) === normalizedQuery
+        ) {
+          return true;
+        }
+        return item.aliases.some((alias) => {
+          if (alias.toLowerCase() === trimmed) return true;
+          return (
+            normalizedQuery.length > 0 &&
+            normalizeIngredientKey(alias) === normalizedQuery
+          );
+        });
+      }) ?? null
+    );
   }, [allKnownIngredients, trimmed, normalizedQuery]);
+
+  const hasExactLocalMatch = !trimmed || exactLocalMatch !== null;
 
   const triggerAiLookup = useCallback(
     async (rawQuery: string) => {
@@ -165,6 +201,7 @@ export const SearchScreen: React.FC = () => {
         }
 
         mergeDynamicIngredients([res.record]);
+        recordIngredientSearch(res.record.id);
         setAiResolvedForQuery({ queryKey: key, record: res.record });
         setSelectedId(res.record.id);
       } catch {
@@ -179,7 +216,7 @@ export const SearchScreen: React.FC = () => {
         }
       }
     },
-    [geminiApiKey, languageName, mergeDynamicIngredients, t]
+    [geminiApiKey, languageName, mergeDynamicIngredients, recordIngredientSearch, t]
   );
 
   // Clear stale AI states when query changes.
@@ -199,6 +236,25 @@ export const SearchScreen: React.FC = () => {
     }
   }, [trimmed, aiResolvedForQuery, aiNotFound, aiError]);
 
+  // Debounced auto-selection when typing pauses on an exact local ingredient name.
+  useEffect(() => {
+    if (
+      trimmed.length < 2 ||
+      !exactLocalMatch ||
+      selectedId === exactLocalMatch.id
+    ) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      selectAndTrackIngredient(exactLocalMatch);
+    }, 650);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [trimmed, exactLocalMatch, selectedId, selectAndTrackIngredient]);
+
   // Automatic debounced AI lookup when local search returns 0 matches.
   useEffect(() => {
     if (trimmed.length < 3 || matches.length > 0) return;
@@ -217,13 +273,20 @@ export const SearchScreen: React.FC = () => {
     if (aiResolvedForQuery && aiResolvedForQuery.queryKey === trimmed) {
       return aiResolvedForQuery.record;
     }
-    const inMatches = matches.find((item) => item.id === selectedId);
-    if (inMatches) return inMatches;
-    return matches[0] ?? null;
-  }, [aiResolvedForQuery, trimmed, matches, selectedId]);
+    if (selectedId) {
+      return allKnownIngredients.find((item) => item.id === selectedId) ?? null;
+    }
+    return null;
+  }, [aiResolvedForQuery, trimmed, selectedId, allKnownIngredients]);
 
-  const { record: activeRecord, translating: isTranslating } =
-    useLocalizedIngredient(rawActiveRecord);
+  const isResultLocked = Boolean(
+    rawActiveRecord && !isPro && !isSearchUnlocked(rawActiveRecord.id)
+  );
+
+  const { record: localizedRecord, translating: isTranslating } =
+    useLocalizedIngredient(isResultLocked ? null : rawActiveRecord);
+
+  const activeRecord = isResultLocked ? rawActiveRecord : localizedRecord;
 
   const showAskAiChip = trimmedRaw.length >= 2 && !hasExactLocalMatch;
   const activeNotFound =
@@ -231,7 +294,7 @@ export const SearchScreen: React.FC = () => {
   const activeError = aiError && aiError.queryKey === trimmed ? aiError : null;
 
   const handleSelectChip = (record: IngredientRecord) => {
-    setSelectedId(record.id);
+    selectAndTrackIngredient(record);
     if (aiResolvedForQuery && aiResolvedForQuery.record.id !== record.id) {
       setAiResolvedForQuery(null);
     }
@@ -241,6 +304,7 @@ export const SearchScreen: React.FC = () => {
     requestSeqRef.current += 1;
     lastAutoQueriedRef.current = '';
     setQuery('');
+    setSelectedId(null);
     setIsSearchingAi(false);
     setAiResolvedForQuery(null);
     setAiNotFound(null);
@@ -286,6 +350,54 @@ export const SearchScreen: React.FC = () => {
       >
         <Text style={styles.headline}>{t('search.headline')}</Text>
 
+        {/* Free Search Quota Banner */}
+        {!isPro && (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={openSearchPaywall}
+            style={[
+              styles.quotaBanner,
+              !canSearchFreely && styles.quotaBannerExhausted,
+            ]}
+          >
+            <View style={styles.quotaLeft}>
+              <Ionicons
+                name={
+                  canSearchFreely ? 'sparkles-outline' : 'lock-closed-outline'
+                }
+                size={15}
+                color={canSearchFreely ? COLORS.emeraldText : COLORS.coralText}
+              />
+              <Text
+                style={[
+                  styles.quotaText,
+                  !canSearchFreely && styles.quotaTextExhausted,
+                ]}
+                numberOfLines={2}
+              >
+                {canSearchFreely
+                  ? t('search.freeSearchesLeft', {
+                      remaining: freeSearchesRemaining,
+                      limit: FREE_SEARCH_LIMIT,
+                    })
+                  : t('search.freeSearchesExhausted', {
+                      limit: FREE_SEARCH_LIMIT,
+                    })}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.quotaUpgradePill,
+                !canSearchFreely && styles.quotaUpgradePillUrgent,
+              ]}
+            >
+              <Text style={styles.quotaUpgradeText}>
+                {t('scan.upgradePill')}
+              </Text>
+            </View>
+          </TouchableOpacity>
+        )}
+
         {/* Search Input Pill */}
         <View style={styles.searchBox}>
           <Ionicons name="search" size={18} color={COLORS.textMuted} />
@@ -299,7 +411,12 @@ export const SearchScreen: React.FC = () => {
             autoCorrect={false}
             returnKeyType="search"
             onSubmitEditing={() => {
-              if (trimmedRaw.length >= 2) {
+              if (trimmedRaw.length < 2) return;
+              if (exactLocalMatch) {
+                selectAndTrackIngredient(exactLocalMatch);
+              } else if (matches.length === 1) {
+                selectAndTrackIngredient(matches[0]);
+              } else {
                 void triggerAiLookup(trimmedRaw);
               }
             }}
@@ -400,167 +517,397 @@ export const SearchScreen: React.FC = () => {
               </View>
             )}
 
-            <View style={styles.summaryCard}>
-              <View style={styles.summaryHeader}>
-                <View style={styles.summaryTitleCol}>
+            {isResultLocked ? (
+              <View style={styles.lockedSection}>
+                <View style={styles.lockedHeaderCard}>
                   <Text style={styles.inciTitle}>{activeRecord.inciName}</Text>
-                  <Text style={styles.inciSubtitle}>
-                    {activeRecord.category} •{' '}
-                    {t('metric.comedogenicOutOf5', {
-                      rating: activeRecord.comedogenicRating,
-                    })}
-                    {isTranslating ? ` • ${t('ingredient.translating')}` : ''}
-                  </Text>
-                </View>
-
-                <View
-                  style={[
-                    styles.scorePill,
-                    {
-                      backgroundColor: scoreColors.bg,
-                      borderColor: scoreColors.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[styles.scorePillText, { color: scoreColors.text }]}
-                  >
-                    {activeRecord.safetyScore}/100
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.metricsRow}>
-                <View style={styles.metricBox}>
-                  <Text style={styles.metricLabel}>
-                    {t('metric.comedogenic')}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.metricValue,
-                      activeRecord.comedogenicRating >= 3 && {
-                        color: COLORS.coralText,
-                      },
-                    ]}
-                  >
-                    {activeRecord.comedogenicRating}/5{' '}
-                    {activeRecord.comedogenicRating === 0
-                      ? t('metric.nonClogging')
-                      : activeRecord.comedogenicRating <= 2
-                        ? t('metric.lowRisk')
-                        : t('metric.clogger')}
-                  </Text>
-                </View>
-
-                <View style={styles.metricBox}>
-                  <Text style={styles.metricLabel}>
-                    {t('metric.fungalAcne')}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.metricValue,
-                      activeRecord.fungalAcneTrigger
-                        ? { color: COLORS.amberText }
-                        : { color: COLORS.emeraldText },
-                    ]}
-                  >
-                    {activeRecord.fungalAcneTrigger
-                      ? t('metric.potentialTrigger')
-                      : t('metric.fungalSafe')}
-                  </Text>
-                </View>
-
-                <View style={styles.metricBox}>
-                  <Text style={styles.metricLabel}>
-                    {t('metric.irritation')}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.metricValue,
-                      (activeRecord.irritationRisk === 'High' ||
-                        activeRecord.irritationRisk === 'Moderate') && {
-                        color: COLORS.coralText,
-                      },
-                    ]}
-                  >
-                    {t('metric.riskLevel', {
-                      risk: irritationLabel(t, activeRecord.irritationRisk),
-                    })}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            <View style={styles.verdictCard}>
-              <Text style={styles.verdictEyebrow}>
-                {t('metric.quickVerdict')}
-              </Text>
-              <Text style={styles.verdictText}>
-                {activeRecord.quickVerdict}
-              </Text>
-            </View>
-
-            {activeRecord.bestFor.length > 0 && (
-              <View style={styles.infoCard}>
-                <View style={styles.infoHeaderRow}>
-                  <Ionicons name="checkmark" size={16} color={COLORS.emerald} />
-                  <Text style={styles.infoHeaderSafe}>
-                    {t('metric.bestFor')}
-                  </Text>
-                </View>
-                <View style={styles.tagsWrap}>
-                  {activeRecord.bestFor.map((tag) => (
-                    <View key={tag} style={styles.bestForTag}>
-                      <Text style={styles.bestForTagText}>{tag}</Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            )}
-
-            {activeRecord.watchOutIf.length > 0 && (
-              <View style={styles.infoCard}>
-                <View style={styles.infoHeaderRow}>
-                  <Ionicons
-                    name="alert-outline"
-                    size={16}
-                    color={COLORS.coral}
-                  />
-                  <Text style={styles.infoHeaderWarn}>
-                    {t('metric.watchOutIf')}
-                  </Text>
-                </View>
-                <View style={styles.bullets}>
-                  {activeRecord.watchOutIf.map((point) => (
-                    <Text key={point} style={styles.warnLine}>
-                      {point}
+                  <View style={styles.lockedBadge}>
+                    <Ionicons
+                      name="lock-closed"
+                      size={12}
+                      color={COLORS.coralText}
+                    />
+                    <Text style={styles.lockedBadgeText}>
+                      {t('search.limitLockedTitle')}
                     </Text>
-                  ))}
+                  </View>
+                </View>
+
+                <View style={styles.lockedBlurShell}>
+                  <View
+                    pointerEvents="none"
+                    accessibilityElementsHidden
+                    importantForAccessibility="no-hide-descendants"
+                    style={[
+                      styles.lockedCardsContent,
+                      Platform.OS === 'web'
+                        ? ({
+                            filter: 'blur(10px)',
+                            userSelect: 'none',
+                          } as object)
+                        : null,
+                    ]}
+                  >
+                    <View style={styles.summaryCard}>
+                      <View style={styles.summaryHeader}>
+                        <View style={styles.summaryTitleCol}>
+                          <Text
+                            style={[
+                              styles.inciSubtitle,
+                              Platform.OS !== 'web' && styles.ghostTextDark,
+                            ]}
+                          >
+                            •••••••••••• • •/5
+                          </Text>
+                        </View>
+                        <View style={styles.lockedScorePill}>
+                          <Text
+                            style={[
+                              styles.scorePillText,
+                              Platform.OS !== 'web'
+                                ? styles.ghostTextDark
+                                : styles.lockedMaskColor,
+                            ]}
+                          >
+                            ••/100
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.metricsRow}>
+                        <View style={styles.metricBox}>
+                          <Text
+                            style={[
+                              styles.metricLabel,
+                              Platform.OS !== 'web' && styles.ghostTextDark,
+                            ]}
+                          >
+                            {t('metric.comedogenic')}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.metricValue,
+                              Platform.OS !== 'web' && styles.ghostTextDark,
+                            ]}
+                          >
+                            •/5 •••••••
+                          </Text>
+                        </View>
+                        <View style={styles.metricBox}>
+                          <Text
+                            style={[
+                              styles.metricLabel,
+                              Platform.OS !== 'web' && styles.ghostTextDark,
+                            ]}
+                          >
+                            {t('metric.fungalAcne')}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.metricValue,
+                              Platform.OS !== 'web' && styles.ghostTextDark,
+                            ]}
+                          >
+                            ••••••••••
+                          </Text>
+                        </View>
+                        <View style={styles.metricBox}>
+                          <Text
+                            style={[
+                              styles.metricLabel,
+                              Platform.OS !== 'web' && styles.ghostTextDark,
+                            ]}
+                          >
+                            {t('metric.irritation')}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.metricValue,
+                              Platform.OS !== 'web' && styles.ghostTextDark,
+                            ]}
+                          >
+                            ••••••••
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+
+                    <View style={styles.verdictCard}>
+                      <Text
+                        style={[
+                          styles.verdictEyebrow,
+                          Platform.OS !== 'web' && styles.ghostTextLight,
+                        ]}
+                      >
+                        {t('metric.quickVerdict')}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.verdictText,
+                          Platform.OS !== 'web' && styles.ghostTextLight,
+                        ]}
+                      >
+                        •••• •••• •••••• ••••• •••••••• ••••• •••• •••••• ••••••
+                        •••••• ••••• •••• •••••••
+                      </Text>
+                    </View>
+
+                    <View style={styles.infoCard}>
+                      <Text
+                        style={[
+                          styles.infoHeaderNeutral,
+                          Platform.OS !== 'web' && styles.ghostTextDark,
+                        ]}
+                      >
+                        {t('metric.bestFor')}
+                      </Text>
+                      <View style={styles.tagsWrap}>
+                        <View style={styles.lockedTagPlaceholder} />
+                        <View style={styles.lockedTagPlaceholderWide} />
+                      </View>
+                    </View>
+
+                    <View style={styles.infoCard}>
+                      <Text
+                        style={[
+                          styles.infoHeaderNeutral,
+                          Platform.OS !== 'web' && styles.ghostTextDark,
+                        ]}
+                      >
+                        {t('metric.keyBenefits')}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.benefitText,
+                          Platform.OS !== 'web' && styles.ghostTextDark,
+                        ]}
+                      >
+                        •••••••• •••••• •••••••••• •••••• ••••••• ••••••••
+                      </Text>
+                    </View>
+                  </View>
+
+                  {Platform.OS !== 'web' && (
+                    <BlurView
+                      intensity={75}
+                      tint="light"
+                      blurMethod="dimezisBlurView"
+                      style={styles.blurOverlay}
+                    />
+                  )}
+                  <View style={styles.blurScrim} pointerEvents="none" />
+
+                  <View style={styles.lockOverlayWrap}>
+                    <View style={styles.lockCtaCard}>
+                      <View style={styles.lockIconCircle}>
+                        <Ionicons
+                          name="lock-closed"
+                          size={22}
+                          color={COLORS.emeraldGlow}
+                        />
+                      </View>
+                      <Text style={styles.lockCtaTitle}>
+                        {t('search.limitLockedTitle')}
+                      </Text>
+                      <Text style={styles.lockCtaBody}>
+                        {t('search.limitLockedBody', {
+                          limit: FREE_SEARCH_LIMIT,
+                        })}
+                      </Text>
+                      <TouchableOpacity
+                        activeOpacity={0.86}
+                        style={styles.lockCtaBtn}
+                        onPress={openSearchPaywall}
+                      >
+                        <Ionicons
+                          name="ribbon-outline"
+                          size={16}
+                          color={COLORS.textOnDark}
+                        />
+                        <Text style={styles.lockCtaBtnText}>
+                          {t('search.limitLockedCta')}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
                 </View>
               </View>
-            )}
+            ) : (
+              <>
+                <View style={styles.summaryCard}>
+                  <View style={styles.summaryHeader}>
+                    <View style={styles.summaryTitleCol}>
+                      <Text style={styles.inciTitle}>
+                        {activeRecord.inciName}
+                      </Text>
+                      <Text style={styles.inciSubtitle}>
+                        {activeRecord.category} •{' '}
+                        {t('metric.comedogenicOutOf5', {
+                          rating: activeRecord.comedogenicRating,
+                        })}
+                        {isTranslating
+                          ? ` • ${t('ingredient.translating')}`
+                          : ''}
+                      </Text>
+                    </View>
 
-            {activeRecord.keyBenefits.length > 0 && (
-              <View style={styles.infoCard}>
-                <View style={styles.infoHeaderRow}>
-                  <Ionicons
-                    name="sparkles-outline"
-                    size={15}
-                    color={COLORS.textSecondary}
-                  />
-                  <Text style={styles.infoHeaderNeutral}>
-                    {t('metric.keyBenefits')}
+                    <View
+                      style={[
+                        styles.scorePill,
+                        {
+                          backgroundColor: scoreColors.bg,
+                          borderColor: scoreColors.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.scorePillText,
+                          { color: scoreColors.text },
+                        ]}
+                      >
+                        {activeRecord.safetyScore}/100
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.metricsRow}>
+                    <View style={styles.metricBox}>
+                      <Text style={styles.metricLabel}>
+                        {t('metric.comedogenic')}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.metricValue,
+                          activeRecord.comedogenicRating >= 3 && {
+                            color: COLORS.coralText,
+                          },
+                        ]}
+                      >
+                        {activeRecord.comedogenicRating}/5{' '}
+                        {activeRecord.comedogenicRating === 0
+                          ? t('metric.nonClogging')
+                          : activeRecord.comedogenicRating <= 2
+                            ? t('metric.lowRisk')
+                            : t('metric.clogger')}
+                      </Text>
+                    </View>
+
+                    <View style={styles.metricBox}>
+                      <Text style={styles.metricLabel}>
+                        {t('metric.fungalAcne')}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.metricValue,
+                          activeRecord.fungalAcneTrigger
+                            ? { color: COLORS.amberText }
+                            : { color: COLORS.emeraldText },
+                        ]}
+                      >
+                        {activeRecord.fungalAcneTrigger
+                          ? t('metric.potentialTrigger')
+                          : t('metric.fungalSafe')}
+                      </Text>
+                    </View>
+
+                    <View style={styles.metricBox}>
+                      <Text style={styles.metricLabel}>
+                        {t('metric.irritation')}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.metricValue,
+                          (activeRecord.irritationRisk === 'High' ||
+                            activeRecord.irritationRisk === 'Moderate') && {
+                            color: COLORS.coralText,
+                          },
+                        ]}
+                      >
+                        {t('metric.riskLevel', {
+                          risk: irritationLabel(t, activeRecord.irritationRisk),
+                        })}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.verdictCard}>
+                  <Text style={styles.verdictEyebrow}>
+                    {t('metric.quickVerdict')}
+                  </Text>
+                  <Text style={styles.verdictText}>
+                    {activeRecord.quickVerdict}
                   </Text>
                 </View>
-                <View style={styles.bullets}>
-                  {activeRecord.keyBenefits.map((benefit) => (
-                    <View key={benefit} style={styles.benefitRow}>
-                      <View style={styles.benefitDot} />
-                      <Text style={styles.benefitText}>{benefit}</Text>
+
+                {activeRecord.bestFor.length > 0 && (
+                  <View style={styles.infoCard}>
+                    <View style={styles.infoHeaderRow}>
+                      <Ionicons
+                        name="checkmark"
+                        size={16}
+                        color={COLORS.emerald}
+                      />
+                      <Text style={styles.infoHeaderSafe}>
+                        {t('metric.bestFor')}
+                      </Text>
                     </View>
-                  ))}
-                </View>
-              </View>
+                    <View style={styles.tagsWrap}>
+                      {activeRecord.bestFor.map((tag) => (
+                        <View key={tag} style={styles.bestForTag}>
+                          <Text style={styles.bestForTagText}>{tag}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                {activeRecord.watchOutIf.length > 0 && (
+                  <View style={styles.infoCard}>
+                    <View style={styles.infoHeaderRow}>
+                      <Ionicons
+                        name="alert-outline"
+                        size={16}
+                        color={COLORS.coral}
+                      />
+                      <Text style={styles.infoHeaderWarn}>
+                        {t('metric.watchOutIf')}
+                      </Text>
+                    </View>
+                    <View style={styles.bullets}>
+                      {activeRecord.watchOutIf.map((point) => (
+                        <Text key={point} style={styles.warnLine}>
+                          {point}
+                        </Text>
+                      ))}
+                    </View>
+                  </View>
+                )}
+
+                {activeRecord.keyBenefits.length > 0 && (
+                  <View style={styles.infoCard}>
+                    <View style={styles.infoHeaderRow}>
+                      <Ionicons
+                        name="sparkles-outline"
+                        size={15}
+                        color={COLORS.textSecondary}
+                      />
+                      <Text style={styles.infoHeaderNeutral}>
+                        {t('metric.keyBenefits')}
+                      </Text>
+                    </View>
+                    <View style={styles.bullets}>
+                      {activeRecord.keyBenefits.map((benefit) => (
+                        <View key={benefit} style={styles.benefitRow}>
+                          <View style={styles.benefitDot} />
+                          <Text style={styles.benefitText}>{benefit}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                )}
+              </>
             )}
           </View>
         ) : activeError ? (
@@ -928,5 +1275,202 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: COLORS.emeraldText,
+  },
+  quotaBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.emeraldSoft,
+    borderWidth: 1,
+    borderColor: COLORS.safeBorder,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 10,
+    marginBottom: SPACING.md,
+  },
+  quotaBannerExhausted: {
+    backgroundColor: COLORS.coralSoft,
+    borderColor: COLORS.coralBorder,
+  },
+  quotaLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  quotaText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: COLORS.emeraldText,
+  },
+  quotaTextExhausted: {
+    color: COLORS.coralText,
+  },
+  quotaUpgradePill: {
+    backgroundColor: COLORS.forestCard,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  quotaUpgradePillUrgent: {
+    backgroundColor: COLORS.coral,
+  },
+  quotaUpgradeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.textOnDark,
+  },
+  lockedSection: {
+    gap: SPACING.md,
+  },
+  lockedHeaderCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.cardWhite,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
+    ...SHADOW,
+  },
+  lockedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.coralSoft,
+    borderWidth: 1,
+    borderColor: COLORS.coralBorder,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  lockedBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.coralText,
+  },
+  lockedBlurShell: {
+    position: 'relative',
+    borderRadius: RADIUS.xl,
+    overflow: 'hidden',
+    minHeight: 330,
+  },
+  lockedCardsContent: {
+    gap: SPACING.md,
+  },
+  lockedScorePill: {
+    backgroundColor: COLORS.neutralSoft,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  lockedMaskColor: {
+    color: COLORS.textMuted,
+  },
+  ghostTextDark: {
+    color: 'transparent',
+    textShadowColor: 'rgba(20, 42, 34, 0.55)',
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 12,
+  },
+  ghostTextLight: {
+    color: 'transparent',
+    textShadowColor: 'rgba(247, 245, 240, 0.65)',
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 12,
+  },
+  lockedTagPlaceholder: {
+    width: 84,
+    height: 28,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.safeSoft,
+  },
+  lockedTagPlaceholderWide: {
+    width: 118,
+    height: 28,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.safeSoft,
+  },
+  blurOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  blurScrim: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(247, 245, 240, 0.55)',
+  },
+  lockOverlayWrap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.lg,
+  },
+  lockCtaCard: {
+    width: '100%',
+    backgroundColor: COLORS.cardWhite,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    padding: SPACING.xl,
+    alignItems: 'center',
+    gap: SPACING.sm,
+    ...SHADOW,
+  },
+  lockIconCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.forestCard,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  lockCtaTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+    fontFamily: SERIF_FONT,
+    textAlign: 'center',
+  },
+  lockCtaBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+  },
+  lockCtaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    backgroundColor: COLORS.forestCard,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    marginTop: SPACING.xs,
+  },
+  lockCtaBtnText: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: COLORS.textOnDark,
   },
 });

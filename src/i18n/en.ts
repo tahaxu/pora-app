@@ -141,6 +141,7 @@ export const en = {
   'paywall.badge': 'PORECHECK PRO',
   'paywall.closeLabel': 'Close paywall',
   'paywall.limitBanner': 'You have used all {limit} free scans',
+  'paywall.searchLimitBanner': 'You have used all {limit} free ingredient searches',
   'paywall.headline': 'Never miss an acne trigger again',
   'paywall.timeline1': 'Today: Full access unlocked',
   'paywall.timeline2': 'Day 2: Reminder before renewal',
@@ -335,6 +336,12 @@ export const en = {
   'search.emptyBody':
     'Type any skincare or cosmetic ingredient in any language (e.g. “bakuchiol”, “tranexamic acid”, “snail mucin”).',
   'search.analyzeWithAi': 'Analyze “{query}” with AI',
+  'search.freeSearchesLeft': '{remaining} of {limit} free searches left',
+  'search.freeSearchesExhausted': 'All {limit} free searches used — results are blurred',
+  'search.limitLockedTitle': 'Free Search Limit Reached',
+  'search.limitLockedBody':
+    'You have used all {limit} free ingredient searches. Upgrade to PoreCheck Pro to reveal full clinical details and search unlimited ingredients.',
+  'search.limitLockedCta': 'Unlock with PoreCheck Pro',
 
   // Shelf
   'shelf.headline': 'My Shelf',
@@ -367,7 +374,7 @@ export const en = {
   'profile.proTitle': 'PoreCheck Pro',
   'profile.proActiveYearly': 'Free trial active • Yearly',
   'profile.proActivePlan': 'Active • {plan} plan',
-  'profile.proFree': '{remaining} of {limit} free scans left • Upgrade anytime',
+  'profile.proFree': '{scans}/{scanLimit} scans • {searches}/{searchLimit} searches left',
   'profile.manage': 'Manage',
   'profile.upgrade': 'Upgrade',
   'profile.language': 'Language',

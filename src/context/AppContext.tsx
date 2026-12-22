@@ -20,6 +20,7 @@ import { normalizeIngredientKey } from '../utils/analyzer';
 
 const STORAGE_KEY = '@porecheck/state_v1';
 export const FREE_SCAN_LIMIT = 3;
+export const FREE_SEARCH_LIMIT = 5;
 
 export const DEFAULT_SKIN_PROFILE: SkinProfile = {
   skinType: 'oily',
@@ -34,6 +35,7 @@ interface PersistedState {
   shelf: ShelfProduct[];
   dynamicIngredients: Record<string, IngredientRecord>;
   freeScansUsed: number;
+  unlockedSearchIds: string[];
 }
 
 export interface SaveShelfInput {
@@ -61,6 +63,12 @@ interface AppContextValue {
   freeScansUsed: number;
   freeScansRemaining: number;
   canScan: boolean;
+  unlockedSearchIds: string[];
+  freeSearchesUsed: number;
+  freeSearchesRemaining: number;
+  canSearchFreely: boolean;
+  isSearchUnlocked: (ingredientId: string) => boolean;
+  recordIngredientSearch: (ingredientId: string) => boolean;
   setProfile: (next: SkinProfile) => void;
   mergeDynamicIngredients: (records: IngredientRecord[]) => void;
   completeOnboarding: () => void;
@@ -91,6 +99,7 @@ const DEFAULT_PERSISTED: PersistedState = {
   shelf: INITIAL_SHELF_PRODUCTS,
   dynamicIngredients: {},
   freeScansUsed: 0,
+  unlockedSearchIds: [],
 };
 
 const AppContext = createContext<AppContextValue>({
@@ -99,6 +108,11 @@ const AppContext = createContext<AppContextValue>({
   geminiApiKey: ENV_GEMINI_KEY,
   freeScansRemaining: FREE_SCAN_LIMIT,
   canScan: true,
+  freeSearchesUsed: 0,
+  freeSearchesRemaining: FREE_SEARCH_LIMIT,
+  canSearchFreely: true,
+  isSearchUnlocked: () => true,
+  recordIngredientSearch: () => true,
   setProfile: () => undefined,
   mergeDynamicIngredients: () => undefined,
   completeOnboarding: () => undefined,
@@ -166,6 +180,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
               parsed.freeScansUsed >= 0
                 ? Math.floor(parsed.freeScansUsed)
                 : 0,
+            unlockedSearchIds: Array.isArray(parsed.unlockedSearchIds)
+              ? parsed.unlockedSearchIds.filter(
+                  (item): item is string =>
+                    typeof item === 'string' && item.length > 0
+                )
+              : [],
           });
         }
       } catch {
@@ -262,6 +282,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       };
     });
   }, [updateState]);
+
+  const isSearchUnlocked = useCallback(
+    (ingredientId: string) => {
+      if (state.isPro) return true;
+      return state.unlockedSearchIds.includes(ingredientId);
+    },
+    [state.isPro, state.unlockedSearchIds]
+  );
+
+  const recordIngredientSearch = useCallback(
+    (ingredientId: string) => {
+      if (!ingredientId) return false;
+      if (state.isPro || state.unlockedSearchIds.includes(ingredientId)) {
+        return true;
+      }
+      if (state.unlockedSearchIds.length >= FREE_SEARCH_LIMIT) {
+        return false;
+      }
+      updateState((prev) => {
+        if (prev.isPro || prev.unlockedSearchIds.includes(ingredientId)) {
+          return prev;
+        }
+        if (prev.unlockedSearchIds.length >= FREE_SEARCH_LIMIT) {
+          return prev;
+        }
+        return {
+          ...prev,
+          unlockedSearchIds: [...prev.unlockedSearchIds, ingredientId],
+        };
+      });
+      return true;
+    },
+    [state.isPro, state.unlockedSearchIds, updateState]
+  );
 
   const saveToShelf = useCallback(
     (input: SaveShelfInput): ShelfProduct => {
@@ -375,6 +429,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       shelf: [],
       dynamicIngredients: {},
       freeScansUsed: 0,
+      unlockedSearchIds: [],
     };
     setState(clearedState);
     try {
@@ -386,6 +441,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const freeScansRemaining = Math.max(0, FREE_SCAN_LIMIT - state.freeScansUsed);
   const canScan = state.isPro || state.freeScansUsed < FREE_SCAN_LIMIT;
+  const freeSearchesUsed = state.unlockedSearchIds.length;
+  const freeSearchesRemaining = Math.max(
+    0,
+    FREE_SEARCH_LIMIT - freeSearchesUsed
+  );
+  const canSearchFreely =
+    state.isPro || freeSearchesUsed < FREE_SEARCH_LIMIT;
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -400,6 +462,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       freeScansUsed: state.freeScansUsed,
       freeScansRemaining,
       canScan,
+      unlockedSearchIds: state.unlockedSearchIds,
+      freeSearchesUsed,
+      freeSearchesRemaining,
+      canSearchFreely,
+      isSearchUnlocked,
+      recordIngredientSearch,
       setProfile,
       mergeDynamicIngredients,
       completeOnboarding,
@@ -418,6 +486,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       state,
       freeScansRemaining,
       canScan,
+      freeSearchesUsed,
+      freeSearchesRemaining,
+      canSearchFreely,
+      isSearchUnlocked,
+      recordIngredientSearch,
       setProfile,
       mergeDynamicIngredients,
       completeOnboarding,

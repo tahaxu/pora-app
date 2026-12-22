@@ -13,7 +13,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { LegalModal, type LegalTab } from '../components/LegalModal';
-import { FREE_SCAN_LIMIT, useApp } from '../context/AppContext';
+import {
+  FREE_SCAN_LIMIT,
+  FREE_SEARCH_LIMIT,
+  useApp,
+} from '../context/AppContext';
 import { useI18n, type TranslationKey } from '../i18n';
 import type { RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SERIF_FONT, SPACING } from '../theme/theme';
@@ -58,6 +62,7 @@ const PLAN_OPTIONS: {
 
 export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
   const mode = route.params?.mode ?? 'onboarding';
+  const limitSource = route.params?.limitSource ?? 'scan';
   const insets = useSafeAreaInsets();
   const { proPlan, isPro, activatePro, completeOnboarding, restorePurchases } =
     useApp();
@@ -147,7 +152,9 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
             <View style={styles.limitBanner}>
               <Ionicons name="lock-closed" size={13} color="#FFD0C4" />
               <Text style={styles.limitBannerText}>
-                {t('paywall.limitBanner', { limit: FREE_SCAN_LIMIT })}
+                {limitSource === 'search'
+                  ? t('paywall.searchLimitBanner', { limit: FREE_SEARCH_LIMIT })
+                  : t('paywall.limitBanner', { limit: FREE_SCAN_LIMIT })}
               </Text>
             </View>
           )}

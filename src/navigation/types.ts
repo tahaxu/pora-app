@@ -25,7 +25,9 @@ export type RootStackParamList = {
   Welcome: undefined;
   OnboardingSkinType: { mode?: 'onboarding' | 'edit' } | undefined;
   OnboardingConcerns: { mode?: 'onboarding' | 'edit' } | undefined;
-  Paywall: { mode?: 'onboarding' | 'manage' | 'limit' } | undefined;
+  Paywall:
+    | { mode?: 'onboarding' | 'manage' | 'limit'; limitSource?: 'scan' | 'search' }
+    | undefined;
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
   Result: ResultScreenParams;
 };
