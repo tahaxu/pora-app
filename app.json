@@ -24,7 +24,10 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "Pora — Clinical INCI AI",
+      "themeColor": "#0D2B20"
     }
   }
 }

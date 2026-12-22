@@ -28,10 +28,21 @@ npx expo start
 - **Android:** **Expo Go** uygulamasındaki QR tarayıcıyla kodu okutun.
 - **Farklı ağdaysanız:** `npx expo start --tunnel` komutunu kullanın.
 
-## Teknik Doğrulama Komutları
+## Teknik Doğrulama ve Web Derleme Komutları
 
 ```bash
 npx tsc --noEmit
 npx expo install --check
 npx expo export --platform android --platform ios
+npm run build:web
 ```
+
+## Web ve Vercel Yayınlama
+
+Projede `react-dom` ve `react-native-web` paketleri ile [vercel.json](./vercel.json) yapılandırması hazırdır:
+
+- **Build Command:** `npx expo export --platform web`
+- **Output Directory:** `dist`
+- **SPA Yönlendirme:** Tüm yollar `index.html` dosyasına yönlendirilir (`rewrites`).
+
+Vercel panelinde projeyi GitHub'dan bağladığınızda `vercel.json` otomatik olarak kullanılır. Eğer daha önce panelde manuel *Build Command* veya *Output Directory* ayarı yaptıysanız varsayılana sıfırlayıp yeniden **Redeploy** edin.

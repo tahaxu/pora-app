@@ -60,13 +60,13 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
           toValue: 1,
           duration: 2400,
           easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
+          useNativeDriver: Platform.OS !== 'web',
         }),
         Animated.timing(scanProgress, {
           toValue: 0,
           duration: 2400,
           easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
+          useNativeDriver: Platform.OS !== 'web',
         }),
       ])
     );
