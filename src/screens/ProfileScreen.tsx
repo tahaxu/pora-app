@@ -5,6 +5,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -25,8 +26,15 @@ type Props = CompositeScreenProps<
 >;
 
 export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
-  const { profile, isPro, proPlan, restorePurchases, resetOnboarding } =
-    useApp();
+  const {
+    profile,
+    isPro,
+    proPlan,
+    geminiApiKey,
+    setGeminiApiKey,
+    restorePurchases,
+    resetOnboarding,
+  } = useApp();
 
   const [infoModal, setInfoModal] = useState<{
     title: string;
@@ -35,6 +43,9 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
   const [rateModalVisible, setRateModalVisible] = useState(false);
   const [rating, setRating] = useState(5);
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
+
+  const [aiModalVisible, setAiModalVisible] = useState(false);
+  const [draftApiKey, setDraftApiKey] = useState(geminiApiKey);
 
   const proSubtitle = isPro
     ? proPlan === 'yearly'
@@ -54,13 +65,25 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
 
   const handleReplayOnboarding = () => {
     resetOnboarding();
-    const rootNav = navigation.getParent<NativeStackScreenProps<RootStackParamList>['navigation']>();
+    const rootNav = navigation.getParent<
+      NativeStackScreenProps<RootStackParamList>['navigation']
+    >();
     if (rootNav) {
       rootNav.reset({
         index: 0,
         routes: [{ name: 'Welcome' }],
       });
     }
+  };
+
+  const handleOpenAiModal = () => {
+    setDraftApiKey(geminiApiKey);
+    setAiModalVisible(true);
+  };
+
+  const handleSaveApiKey = () => {
+    setGeminiApiKey(draftApiKey.trim());
+    setAiModalVisible(false);
   };
 
   return (
@@ -152,6 +175,17 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
         {/* Settings List Card */}
         <View style={styles.settingsCard}>
           <SettingsRow
+            icon="sparkles-outline"
+            label="AI Vision Scanner"
+            subtitle={
+              geminiApiKey
+                ? 'Gemini AI Vision + Web Search active'
+                : 'On-device OCR + Open Beauty Facts'
+            }
+            onPress={handleOpenAiModal}
+          />
+          <View style={styles.rowDivider} />
+          <SettingsRow
             icon="refresh-outline"
             label="Restore purchases"
             onPress={handleRestore}
@@ -172,7 +206,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             onPress={() =>
               setInfoModal({
                 title: 'Privacy and Terms',
-                body: 'PoreCheck stores your skin profile, shelf history, and preferences locally on your device. Camera photos remain local and are never uploaded to external servers in this build.',
+                body: 'PoreCheck stores your skin profile, shelf history, and optional API key locally on your device. Camera images are processed for ingredient reading and product lookup only.',
               })
             }
           />
@@ -189,7 +223,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           />
           <View style={styles.rowDivider} />
           <SettingsRow
-            icon="sparkles-outline"
+            icon="play-circle-outline"
             label="Replay onboarding"
             onPress={handleReplayOnboarding}
           />
@@ -199,6 +233,65 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           PoreCheck v1.0 • No account needed
         </Text>
       </ScrollView>
+
+      {/* AI Vision Scanner Settings Modal */}
+      <Modal
+        visible={aiModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setAiModalVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setAiModalVisible(false)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => undefined}>
+            <Text style={styles.modalTitle}>AI Vision Scanner</Text>
+            <Text style={styles.modalBody}>
+              By default, PoreCheck uses instant on-device OCR (ML Kit / Vision)
+              plus Open Beauty Facts to read ingredients and identify products
+              by brand or ingredient fingerprint.
+            </Text>
+            <Text style={styles.modalBody}>
+              Optionally add a free Google Gemini API key to recognize unmarked
+              bottle designs using AI Vision + Google Search. Stored strictly on
+              your device.
+            </Text>
+
+            <TextInput
+              value={draftApiKey}
+              onChangeText={setDraftApiKey}
+              placeholder="Paste Gemini API key (optional)"
+              placeholderTextColor={COLORS.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              style={styles.apiInput}
+            />
+
+            <View style={styles.modalActionsRow}>
+              {geminiApiKey.length > 0 && (
+                <TouchableOpacity
+                  style={styles.modalSecondaryBtn}
+                  onPress={() => {
+                    setGeminiApiKey('');
+                    setDraftApiKey('');
+                    setAiModalVisible(false);
+                  }}
+                >
+                  <Text style={styles.modalSecondaryBtnText}>Clear</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.flex]}
+                onPress={handleSaveApiKey}
+              >
+                <Text style={styles.modalBtnText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Info Modal */}
       <Modal
@@ -288,15 +381,21 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
 const SettingsRow: React.FC<{
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
+  subtitle?: string;
   onPress: () => void;
-}> = ({ icon, label, onPress }) => (
+}> = ({ icon, label, subtitle, onPress }) => (
   <TouchableOpacity
     activeOpacity={0.78}
     onPress={onPress}
     style={styles.settingsRow}
   >
     <Ionicons name={icon} size={18} color={COLORS.textSecondary} />
-    <Text style={styles.settingsLabel}>{label}</Text>
+    <View style={styles.settingsTextCol}>
+      <Text style={styles.settingsLabel}>{label}</Text>
+      {subtitle ? (
+        <Text style={styles.settingsSubtitle}>{subtitle}</Text>
+      ) : null}
+    </View>
     <Ionicons name="chevron-forward" size={17} color={COLORS.textMuted} />
   </TouchableOpacity>
 );
@@ -445,13 +544,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING.md,
     paddingHorizontal: SPACING.lg,
-    paddingVertical: 15,
+    paddingVertical: 14,
+  },
+  settingsTextCol: {
+    flex: 1,
   },
   settingsLabel: {
-    flex: 1,
     fontSize: 14.5,
     fontWeight: '700',
     color: COLORS.textPrimary,
+  },
+  settingsSubtitle: {
+    fontSize: 11.5,
+    color: COLORS.emeraldText,
+    fontWeight: '600',
+    marginTop: 2,
   },
   rowDivider: {
     height: 1,
@@ -484,9 +591,36 @@ const styles = StyleSheet.create({
     fontFamily: SERIF_FONT,
   },
   modalBody: {
-    fontSize: 13.5,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 19,
     color: COLORS.textSecondary,
+  },
+  apiInput: {
+    backgroundColor: COLORS.cardTint,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    color: COLORS.textPrimary,
+  },
+  modalActionsRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  modalSecondaryBtn: {
+    backgroundColor: COLORS.coralSoft,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalSecondaryBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.coralText,
   },
   starsRow: {
     flexDirection: 'row',

@@ -8,7 +8,12 @@ import React, {
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { INITIAL_SHELF_PRODUCTS } from '../data/samples';
-import type { ProPlan, ShelfProduct, SkinProfile } from '../types/inci';
+import type {
+  ProPlan,
+  ScanMatchSource,
+  ShelfProduct,
+  SkinProfile,
+} from '../types/inci';
 
 const STORAGE_KEY = '@porecheck/state_v1';
 
@@ -23,16 +28,20 @@ interface PersistedState {
   isPro: boolean;
   proPlan: ProPlan;
   shelf: ShelfProduct[];
+  geminiApiKey: string;
 }
 
-interface SaveShelfInput {
+export interface SaveShelfInput {
   id?: string;
   name: string;
+  brand?: string;
   category: string;
   meta: string;
   rawIngredients: string;
   scannedAtLabel?: string;
   photoUri?: string;
+  officialImageUrl?: string;
+  matchSource?: ScanMatchSource;
 }
 
 interface AppContextValue {
@@ -42,7 +51,9 @@ interface AppContextValue {
   isPro: boolean;
   proPlan: ProPlan;
   shelf: ShelfProduct[];
+  geminiApiKey: string;
   setProfile: (next: SkinProfile) => void;
+  setGeminiApiKey: (key: string) => void;
   completeOnboarding: () => void;
   resetOnboarding: () => void;
   activatePro: (plan: ProPlan) => void;
@@ -52,18 +63,25 @@ interface AppContextValue {
   findShelfItem: (name: string) => ShelfProduct | undefined;
 }
 
+const ENV_GEMINI_KEY =
+  typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_GEMINI_API_KEY
+    ? process.env.EXPO_PUBLIC_GEMINI_API_KEY
+    : '';
+
 const DEFAULT_PERSISTED: PersistedState = {
   hasCompletedOnboarding: false,
   profile: DEFAULT_SKIN_PROFILE,
   isPro: false,
   proPlan: 'yearly',
   shelf: INITIAL_SHELF_PRODUCTS,
+  geminiApiKey: ENV_GEMINI_KEY,
 };
 
 const AppContext = createContext<AppContextValue>({
   hydrated: false,
   ...DEFAULT_PERSISTED,
   setProfile: () => undefined,
+  setGeminiApiKey: () => undefined,
   completeOnboarding: () => undefined,
   resetOnboarding: () => undefined,
   activatePro: () => undefined,
@@ -71,11 +89,14 @@ const AppContext = createContext<AppContextValue>({
   saveToShelf: (item) => ({
     id: item.id ?? `shelf-${Date.now()}`,
     name: item.name,
+    brand: item.brand,
     category: item.category,
     meta: item.meta,
     scannedAtLabel: item.scannedAtLabel ?? 'Just now',
     rawIngredients: item.rawIngredients,
     photoUri: item.photoUri,
+    officialImageUrl: item.officialImageUrl,
+    matchSource: item.matchSource,
   }),
   removeFromShelf: () => undefined,
   findShelfItem: () => undefined,
@@ -113,6 +134,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
               Array.isArray(parsed.shelf) && parsed.shelf.length > 0
                 ? parsed.shelf
                 : INITIAL_SHELF_PRODUCTS,
+            geminiApiKey:
+              typeof parsed.geminiApiKey === 'string' && parsed.geminiApiKey.trim()
+                ? parsed.geminiApiKey.trim()
+                : ENV_GEMINI_KEY,
           });
         }
       } catch {
@@ -153,6 +178,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     [updateState]
   );
 
+  const setGeminiApiKey = useCallback(
+    (key: string) => {
+      updateState((prev) => ({ ...prev, geminiApiKey: key.trim() }));
+    },
+    [updateState]
+  );
+
   const completeOnboarding = useCallback(() => {
     updateState((prev) => ({ ...prev, hasCompletedOnboarding: true }));
   }, [updateState]);
@@ -182,11 +214,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       let savedRecord: ShelfProduct = {
         id: input.id ?? `shelf-${Date.now()}`,
         name: input.name.trim() || 'Scanned Product',
+        brand: input.brand?.trim() || undefined,
         category: input.category.trim() || 'Skincare',
         meta: input.meta.trim() || 'Scanned label',
         scannedAtLabel: input.scannedAtLabel ?? 'Just now',
         rawIngredients: input.rawIngredients,
         photoUri: input.photoUri,
+        officialImageUrl: input.officialImageUrl,
+        matchSource: input.matchSource,
       };
 
       updateState((prev) => {
@@ -201,11 +236,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           savedRecord = {
             ...existing,
             name: savedRecord.name,
+            brand: savedRecord.brand ?? existing.brand,
             category: input.category.trim() || existing.category,
             meta: input.meta.trim() || existing.meta,
             rawIngredients: input.rawIngredients,
             scannedAtLabel: input.scannedAtLabel ?? 'Just now',
             photoUri: input.photoUri ?? existing.photoUri,
+            officialImageUrl: input.officialImageUrl ?? existing.officialImageUrl,
+            matchSource: input.matchSource ?? existing.matchSource,
           };
           const remaining = prev.shelf.filter((_, idx) => idx !== existingIndex);
           return {
@@ -254,7 +292,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       isPro: state.isPro,
       proPlan: state.proPlan,
       shelf: state.shelf,
+      geminiApiKey: state.geminiApiKey,
       setProfile,
+      setGeminiApiKey,
       completeOnboarding,
       resetOnboarding,
       activatePro,
@@ -267,6 +307,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       hydrated,
       state,
       setProfile,
+      setGeminiApiKey,
       completeOnboarding,
       resetOnboarding,
       activatePro,

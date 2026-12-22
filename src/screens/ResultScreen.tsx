@@ -21,18 +21,30 @@ import {
   SKIN_CONCERN_LABELS,
   SKIN_TYPE_LABELS,
   type AnalyzedIngredient,
+  type ScanMatchSource,
 } from '../types/inci';
 import { analyzeIngredients } from '../utils/analyzer';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Result'>;
 
+const MATCH_BADGE_LABELS: Record<ScanMatchSource, string> = {
+  ai_vision: 'Identified by AI Vision',
+  barcode: 'Barcode match',
+  brand_search: 'Official product photo',
+  ingredient_search: 'Matched via ingredients',
+  manual: 'Manual entry',
+};
+
 export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
   const {
     productName,
+    brand,
     productMeta,
     category,
     rawIngredients,
     photoUri,
+    officialImageUrl,
+    matchSource,
     shelfItemId,
   } = route.params;
   const {
@@ -67,16 +79,25 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
     [productName, productMeta, rawIngredients, profile]
   );
 
+  const displayBrand = brand || savedEntry?.brand;
+  const displayOfficialImg = officialImageUrl || savedEntry?.officialImageUrl;
+  const displayPhotoUri = photoUri || savedEntry?.photoUri;
+  const displayImageUri = displayOfficialImg || displayPhotoUri;
+  const displayMatchSource = matchSource || savedEntry?.matchSource;
+
   const handleToggleShelf = () => {
     if (savedEntry) {
       removeFromShelf(savedEntry.id);
     } else {
       saveToShelf({
         name: result.productName,
+        brand: displayBrand,
         category: category || 'Skincare',
         meta: result.productMeta,
         rawIngredients,
-        photoUri,
+        photoUri: displayPhotoUri,
+        officialImageUrl: displayOfficialImg,
+        matchSource: displayMatchSource,
       });
     }
   };
@@ -110,6 +131,12 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
     ...profile.concerns.map((c) => SKIN_CONCERN_LABELS[c]),
   ];
 
+  const badgeLabelText = displayOfficialImg
+    ? MATCH_BADGE_LABELS[displayMatchSource ?? 'brand_search']
+    : displayMatchSource && displayMatchSource !== 'manual'
+      ? MATCH_BADGE_LABELS[displayMatchSource]
+      : 'Captured photo';
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <StatusBar style="dark" />
@@ -127,7 +154,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
 
         <View style={styles.topCenter}>
           <Text style={styles.topTitle} numberOfLines={1}>
-            {result.productName}
+            {displayBrand ? `${displayBrand} • ${result.productName}` : result.productName}
           </Text>
           <Text style={styles.topSubtitle} numberOfLines={1}>
             {result.totalCount}{' '}
@@ -160,22 +187,56 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Optional Captured Product Photo Banner */}
-        {photoUri && (
+        {/* Product Photo & Brand Card (Official image preferred) */}
+        {(displayImageUri || displayBrand) && (
           <View style={styles.photoCard}>
-            <Image
-              source={{ uri: photoUri }}
-              style={styles.photoThumb}
-              resizeMode="cover"
-            />
+            {displayImageUri ? (
+              <View
+                style={[
+                  styles.photoFrame,
+                  displayOfficialImg && styles.photoFrameStudio,
+                ]}
+              >
+                <Image
+                  source={{ uri: displayImageUri }}
+                  style={styles.photoThumb}
+                  resizeMode={displayOfficialImg ? 'contain' : 'cover'}
+                />
+              </View>
+            ) : (
+              <View style={styles.photoPlaceholder}>
+                <Ionicons
+                  name="flask-outline"
+                  size={26}
+                  color={COLORS.emeraldText}
+                />
+              </View>
+            )}
+
             <View style={styles.photoMetaCol}>
-              <Text style={styles.photoEyebrow}>CAPTURED PRODUCT PHOTO</Text>
-              <Text style={styles.photoTitle} numberOfLines={1}>
+              <Text style={styles.photoEyebrow}>
+                {displayBrand ? displayBrand.toUpperCase() : 'SCANNED PRODUCT'}
+              </Text>
+              <Text style={styles.photoTitle} numberOfLines={2}>
                 {result.productName}
               </Text>
-              <Text style={styles.photoSubtitle} numberOfLines={1}>
-                {savedEntry ? 'Saved to My Shelf' : 'Tap bookmark to save'}
-              </Text>
+              <View style={styles.photoBadgeRow}>
+                <View style={styles.sourcePill}>
+                  <Ionicons
+                    name={
+                      displayOfficialImg
+                        ? 'checkmark-circle'
+                        : 'camera-outline'
+                    }
+                    size={11}
+                    color={COLORS.emeraldText}
+                  />
+                  <Text style={styles.sourcePillText}>{badgeLabelText}</Text>
+                </View>
+                {category ? (
+                  <Text style={styles.photoCategoryText}>{category}</Text>
+                ) : null}
+              </View>
             </View>
           </View>
         )}
@@ -460,9 +521,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         {/* Bottom Actions */}
         <TouchableOpacity
           activeOpacity={0.88}
-          onPress={() =>
-            navigation.navigate('MainTabs', { screen: 'Scan' })
-          }
+          onPress={() => navigation.navigate('MainTabs', { screen: 'Scan' })}
           style={styles.scanAgainBtn}
         >
           <Ionicons name="scan-outline" size={18} color={COLORS.textOnDark} />
@@ -526,7 +585,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   topTitle: {
-    fontSize: 17,
+    fontSize: 16.5,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
@@ -545,36 +604,79 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING.md,
     backgroundColor: COLORS.cardWhite,
-    borderRadius: RADIUS.lg,
+    borderRadius: RADIUS.xl,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
-    padding: SPACING.sm,
+    padding: SPACING.sm + 2,
     marginBottom: SPACING.md,
+    ...SHADOW,
+  },
+  photoFrame: {
+    width: 72,
+    height: 72,
+    borderRadius: RADIUS.md,
+    overflow: 'hidden',
+    backgroundColor: COLORS.neutralSoft,
+  },
+  photoFrameStudio: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 4,
   },
   photoThumb: {
-    width: 56,
-    height: 56,
+    width: '100%',
+    height: '100%',
+  },
+  photoPlaceholder: {
+    width: 72,
+    height: 72,
     borderRadius: RADIUS.md,
-    backgroundColor: COLORS.neutralSoft,
+    backgroundColor: COLORS.emeraldSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   photoMetaCol: {
     flex: 1,
-    gap: 2,
+    gap: 3,
   },
   photoEyebrow: {
-    fontSize: 9.5,
+    fontSize: 10,
     fontWeight: '800',
-    letterSpacing: 0.7,
+    letterSpacing: 0.8,
     color: COLORS.emeraldText,
   },
   photoTitle: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '800',
     color: COLORS.textPrimary,
+    lineHeight: 20,
   },
-  photoSubtitle: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
+  photoBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 2,
+  },
+  sourcePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.emeraldSoft,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  sourcePillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: COLORS.emeraldText,
+  },
+  photoCategoryText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.textMuted,
   },
   heroCard: {
     backgroundColor: COLORS.forestCard,

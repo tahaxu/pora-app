@@ -305,7 +305,9 @@ export const SearchScreen: React.FC = () => {
               style={styles.resetBtn}
               onPress={() => setQuery('')}
             >
-              <Text style={styles.resetBtnText}>Browse all 56 ingredients</Text>
+              <Text style={styles.resetBtnText}>
+                Browse all {INGREDIENT_DATABASE.length} ingredients
+              </Text>
             </TouchableOpacity>
           </View>
         )}

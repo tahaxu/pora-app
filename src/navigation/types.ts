@@ -1,11 +1,15 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
+import type { ScanMatchSource } from '../types/inci';
 
 export interface ResultScreenParams {
   productName: string;
+  brand?: string;
   productMeta: string;
   category?: string;
   rawIngredients: string;
   photoUri?: string;
+  officialImageUrl?: string;
+  matchSource?: ScanMatchSource;
   shelfItemId?: string;
 }
 

@@ -34,6 +34,15 @@
     },
     "plugins": [
       [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 220,
+          "resizeMode": "contain",
+          "backgroundColor": "#0D2B20"
+        }
+      ],
+      [
         "expo-camera",
         {
           "cameraPermission": "Allow PoreCheck to use your camera to scan skincare ingredient labels.",

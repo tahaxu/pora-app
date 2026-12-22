@@ -76,14 +76,24 @@ export interface SampleProduct {
 
 export type ProPlan = 'yearly' | 'monthly' | 'weekly';
 
+export type ScanMatchSource =
+  | 'ai_vision'
+  | 'barcode'
+  | 'brand_search'
+  | 'ingredient_search'
+  | 'manual';
+
 export interface ShelfProduct {
   id: string;
   name: string;
+  brand?: string;
   category: string;
   meta: string;
   scannedAtLabel: string;
   rawIngredients: string;
   photoUri?: string;
+  officialImageUrl?: string;
+  matchSource?: ScanMatchSource;
 }
 
 export const SKIN_TYPE_OPTIONS: {

@@ -12,9 +12,6 @@ import {
   TextInput,
   TouchableOpacity,
   View,
-  type StyleProp,
-  type TextStyle,
-  type ViewStyle,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { CameraView, useCameraPermissions, type CameraType } from 'expo-camera';
@@ -25,11 +22,13 @@ import { useIsFocused, type CompositeScreenProps } from '@react-navigation/nativ
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useApp } from '../context/AppContext';
-import { DEFAULT_SAMPLE_PRODUCT, SAMPLE_PRODUCTS } from '../data/samples';
+import { DEFAULT_SAMPLE_PRODUCT } from '../data/samples';
 import type { MainTabParamList, RootStackParamList } from '../navigation/types';
+import { inferCategory } from '../services/productLookup';
+import { scanProductImage } from '../services/productScanner';
 import { COLORS, RADIUS, SERIF_FONT, SPACING } from '../theme/theme';
-import type { AnalyzedIngredient, SampleProduct } from '../types/inci';
-import { analyzeIngredients, parseIngredientList } from '../utils/analyzer';
+import type { ScanMatchSource } from '../types/inci';
+import { parseIngredientList } from '../utils/analyzer';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Scan'>,
@@ -37,17 +36,23 @@ type Props = CompositeScreenProps<
 >;
 
 type InputMode = 'scan' | 'paste';
-type ScanViewMode = 'camera' | 'demo';
+
+const MATCH_SOURCE_LABELS: Record<ScanMatchSource, string> = {
+  ai_vision: 'Identified by AI Vision',
+  barcode: 'Barcode match',
+  brand_search: 'Identified from brand',
+  ingredient_search: 'Matched by ingredients',
+  manual: 'Manual entry',
+};
 
 export const ScanScreen: React.FC<Props> = ({ navigation }) => {
   const isFocused = useIsFocused();
-  const { profile, saveToShelf } = useApp();
+  const { saveToShelf, geminiApiKey } = useApp();
 
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
 
   const [mode, setMode] = useState<InputMode>('scan');
-  const [scanViewMode, setScanViewMode] = useState<ScanViewMode>('camera');
   const [facing, setFacing] = useState<CameraType>('back');
   const [torchOn, setTorchOn] = useState(false);
   const [cameraAvailable, setCameraAvailable] = useState<boolean>(
@@ -55,22 +60,26 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
   );
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [isCapturing, setIsCapturing] = useState(false);
-  const [capturedPhotoUri, setCapturedPhotoUri] = useState<string | null>(null);
 
-  const [selectedSampleId, setSelectedSampleId] = useState<string>(
-    DEFAULT_SAMPLE_PRODUCT.id
+  // Scan state — starts completely empty (never leaks sample/demo ingredients).
+  const [capturedPhotoUri, setCapturedPhotoUri] = useState<string | null>(null);
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanStage, setScanStage] = useState<string>('');
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+
+  const [brandName, setBrandName] = useState<string>('');
+  const [productName, setProductName] = useState<string>('');
+  const [productCategory, setProductCategory] = useState<string>('');
+  const [productMeta, setProductMeta] = useState<string>('');
+  const [officialImageUrl, setOfficialImageUrl] = useState<string | undefined>(
+    undefined
   );
-  const [productName, setProductName] = useState<string>(
-    DEFAULT_SAMPLE_PRODUCT.name
+  const [matchSource, setMatchSource] = useState<ScanMatchSource | undefined>(
+    undefined
   );
-  const [productMeta, setProductMeta] = useState<string>(
-    DEFAULT_SAMPLE_PRODUCT.meta
-  );
-  const [rawIngredients, setRawIngredients] = useState<string>(
-    DEFAULT_SAMPLE_PRODUCT.rawIngredients
-  );
+  const [rawIngredients, setRawIngredients] = useState<string>('');
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [labelCardHeight, setLabelCardHeight] = useState<number>(196);
+  const [frameHeight, setFrameHeight] = useState<number>(280);
 
   // Check web camera availability safely without throwing on insecure/headless browsers.
   useEffect(() => {
@@ -79,13 +88,9 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     (async () => {
       try {
         const available = await CameraView.isAvailableAsync();
-        if (mounted) {
-          setCameraAvailable(available);
-        }
+        if (mounted) setCameraAvailable(available);
       } catch {
-        if (mounted) {
-          setCameraAvailable(false);
-        }
+        if (mounted) setCameraAvailable(false);
       }
     })();
     return () => {
@@ -93,7 +98,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     };
   }, []);
 
-  // Subtle horizontal scan beam animation (native-driver off on web).
+  // Subtle horizontal scan beam animation inside live camera viewfinder.
   const scanProgress = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (mode !== 'scan' || capturedPhotoUri) return;
@@ -120,11 +125,11 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     return () => {
       loop.stop();
     };
-  }, [mode, scanViewMode, capturedPhotoUri, scanProgress]);
+  }, [mode, capturedPhotoUri, scanProgress]);
 
   const scanLineTranslateY = scanProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [12, Math.max(24, labelCardHeight - 16)],
+    outputRange: [12, Math.max(24, frameHeight - 20)],
   });
 
   const parsedCount = useMemo(
@@ -132,33 +137,51 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     [rawIngredients]
   );
 
-  const previewAnalysis = useMemo(
-    () =>
-      analyzeIngredients({
-        productName,
-        productMeta,
-        rawText: rawIngredients,
-        profile,
-      }),
-    [productName, productMeta, rawIngredients, profile]
-  );
-
-  const handleSelectSample = (sample: SampleProduct) => {
-    setSelectedSampleId(sample.id);
-    setProductName(sample.name);
-    setProductMeta(sample.meta);
-    setRawIngredients(sample.rawIngredients);
-    setValidationError(null);
-  };
-
-  const handleResetSample = () => {
-    handleSelectSample(DEFAULT_SAMPLE_PRODUCT);
-  };
-
-  const handleClear = () => {
+  const resetScanFields = () => {
+    setBrandName('');
+    setProductName('');
+    setProductCategory('');
+    setProductMeta('');
+    setOfficialImageUrl(undefined);
+    setMatchSource(undefined);
     setRawIngredients('');
-    setSelectedSampleId('');
+    setScanNotice(null);
     setValidationError(null);
+  };
+
+  const runRealImageScan = async (uri: string) => {
+    setCapturedPhotoUri(uri);
+    setTorchOn(false);
+    setMode('scan');
+    resetScanFields();
+    setIsScanning(true);
+    setScanStage('Preparing image...');
+
+    try {
+      const outcome = await scanProductImage({
+        uri,
+        geminiApiKey,
+        onProgress: (stage) => setScanStage(stage),
+      });
+
+      setBrandName(outcome.brand || '');
+      setProductName(
+        outcome.productName === 'Scanned Product' ? '' : outcome.productName
+      );
+      setProductCategory(outcome.category || '');
+      setProductMeta(outcome.meta || '');
+      setOfficialImageUrl(outcome.officialImageUrl);
+      setMatchSource(outcome.matchSource);
+      setRawIngredients(outcome.ingredientsText);
+      setScanNotice(outcome.statusMessage || null);
+    } catch {
+      setScanNotice(
+        'Could not process this image. Retake with a closer view of the ingredients list or paste manually.'
+      );
+    } finally {
+      setIsScanning(false);
+      setScanStage('');
+    }
   };
 
   const handleRequestCamera = async () => {
@@ -167,7 +190,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
       const response = await requestPermission();
       if (!response.granted) {
         setCameraError(
-          'Camera permission denied. You can still upload a product photo from your gallery or use Demo Label.'
+          'Camera permission denied. You can upload a product photo from your gallery or paste ingredients manually.'
         );
       }
     } catch {
@@ -178,17 +201,15 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
   };
 
   const handleTakePhoto = async () => {
-    if (!cameraRef.current || isCapturing) return;
+    if (!cameraRef.current || isCapturing || isScanning) return;
     setIsCapturing(true);
     setCameraError(null);
     try {
       const picture = await cameraRef.current.takePictureAsync({
-        quality: 0.8,
+        quality: 0.85,
       });
       if (picture?.uri) {
-        setCapturedPhotoUri(picture.uri);
-        setTorchOn(false);
-        setValidationError(null);
+        await runRealImageScan(picture.uri);
       }
     } catch {
       setCameraError(
@@ -207,9 +228,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
         quality: 0.85,
       });
       if (!result.canceled && result.assets[0]?.uri) {
-        setCapturedPhotoUri(result.assets[0].uri);
-        setTorchOn(false);
-        setValidationError(null);
+        await runRealImageScan(result.assets[0].uri);
       }
     } catch {
       setCameraError('Could not open photo library on this device.');
@@ -218,92 +237,73 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
 
   const handleRetake = () => {
     setCapturedPhotoUri(null);
-    setScanViewMode('camera');
+    setIsScanning(false);
+    setScanStage('');
     setCameraError(null);
+    resetScanFields();
   };
 
-  const inferCategory = (name: string): string => {
-    const lower = name.toLowerCase();
-    if (lower.includes('serum')) return 'Serum';
-    if (lower.includes('spf') || lower.includes('sunscreen')) return 'Sunscreen';
-    if (lower.includes('cleans') || lower.includes('wash')) return 'Cleanser';
-    if (lower.includes('eye')) return 'Eye Care';
-    if (lower.includes('oil')) return 'Oil';
-    if (lower.includes('moistur') || lower.includes('cream') || lower.includes('gel')) {
-      return 'Moisturizer';
-    }
-    return 'Skincare';
+  const handleClearPaste = () => {
+    resetScanFields();
+  };
+
+  const handleFillExamplePaste = () => {
+    setBrandName('');
+    setProductName(DEFAULT_SAMPLE_PRODUCT.name);
+    setProductCategory('Moisturizer');
+    setProductMeta(DEFAULT_SAMPLE_PRODUCT.meta);
+    setOfficialImageUrl(undefined);
+    setMatchSource('manual');
+    setRawIngredients(DEFAULT_SAMPLE_PRODUCT.rawIngredients);
+    setValidationError(null);
   };
 
   const handleAnalyze = () => {
+    if (isScanning) return;
     if (parsedCount === 0) {
       setValidationError(
-        'Please paste at least one ingredient or pick a sample product before analyzing.'
+        capturedPhotoUri
+          ? 'No ingredients were extracted yet. Retake a clearer photo of the INCI list or paste it in the box above.'
+          : 'Please scan a product photo or paste an ingredient list before analyzing.'
       );
-      if (mode === 'scan' && !capturedPhotoUri) {
-        setMode('paste');
-      }
       return;
     }
 
     const finalName = productName.trim() || 'Scanned Product';
+    const finalBrand = brandName.trim() || undefined;
+    const finalCategory =
+      productCategory.trim() || inferCategory(`${finalBrand || ''} ${finalName}`);
     const finalMeta = productMeta.trim() || `${parsedCount} ingredients`;
+    const finalMatchSource: ScanMatchSource = matchSource ?? 'manual';
+
     const saved = saveToShelf({
       name: finalName,
-      category: inferCategory(finalName),
+      brand: finalBrand,
+      category: finalCategory,
       meta: finalMeta,
       rawIngredients,
       photoUri: capturedPhotoUri ?? undefined,
+      officialImageUrl,
+      matchSource: finalMatchSource,
     });
 
     setValidationError(null);
     navigation.navigate('Result', {
       productName: saved.name,
+      brand: saved.brand,
       productMeta: saved.meta,
       category: saved.category,
       rawIngredients: saved.rawIngredients,
       photoUri: saved.photoUri,
+      officialImageUrl: saved.officialImageUrl,
+      matchSource: saved.matchSource,
       shelfItemId: saved.id,
     });
   };
 
-  const renderIngredientToken = (
-    item: AnalyzedIngredient,
-    index: number,
-    total: number
-  ) => {
-    const isLast = index === total - 1;
-    const suffix = isLast ? '.' : ',';
-
-    let pillStyle: StyleProp<ViewStyle> = styles.tokenPlain;
-    let textStyle: StyleProp<TextStyle> = styles.tokenPlainText;
-
-    if (item.status === 'pore_clogger' || item.status === 'irritant') {
-      pillStyle = styles.tokenDanger;
-      textStyle = styles.tokenDangerText;
-    } else if (item.status === 'fungal_trigger') {
-      pillStyle = styles.tokenWarning;
-      textStyle = styles.tokenWarningText;
-    } else if (item.isBeneficialHighlight) {
-      pillStyle = styles.tokenBeneficial;
-      textStyle = styles.tokenBeneficialText;
-    }
-
-    return (
-      <View key={`${item.rawName}-${index}`} style={styles.tokenGroup}>
-        <View style={pillStyle}>
-          <Text style={textStyle}>{item.rawName}</Text>
-        </View>
-        <Text style={styles.tokenPunctuation}>{suffix}</Text>
-      </View>
-    );
-  };
-
-  const triggerCount = previewAnalysis.watchOut.length;
   const canShowLiveCamera =
     isFocused &&
     mode === 'scan' &&
-    scanViewMode === 'camera' &&
     !capturedPhotoUri &&
     Boolean(permission?.granted) &&
     cameraAvailable &&
@@ -411,511 +411,463 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
             </View>
 
             {mode === 'scan' ? (
-              <>
-                <View style={styles.viewfinderCard}>
-                  <View style={styles.viewfinderTopRow}>
-                    <Text style={styles.viewfinderPrompt}>
-                      {capturedPhotoUri
-                        ? 'Product photo captured'
-                        : scanViewMode === 'camera'
-                          ? 'Point camera at ingredient list'
-                          : 'Frame the ingredient list'}
-                    </Text>
+              <View style={styles.viewfinderCard}>
+                <View style={styles.viewfinderTopRow}>
+                  <Text style={styles.viewfinderPrompt}>
+                    {isScanning
+                      ? scanStage || 'Scanning photo...'
+                      : capturedPhotoUri
+                        ? 'Scan complete — review & analyze'
+                        : 'Point camera at product or ingredient list'}
+                  </Text>
 
+                  {capturedPhotoUri && !isScanning && (
                     <TouchableOpacity
                       activeOpacity={0.82}
-                      onPress={() => {
-                        if (capturedPhotoUri) {
-                          handleRetake();
-                        } else {
-                          setScanViewMode((prev) =>
-                            prev === 'camera' ? 'demo' : 'camera'
-                          );
-                          setCameraError(null);
-                        }
-                      }}
-                      style={styles.modeToggleBadge}
+                      onPress={handleRetake}
+                      style={styles.retakeBadge}
                     >
                       <Ionicons
-                        name={
-                          capturedPhotoUri
-                            ? 'refresh-outline'
-                            : scanViewMode === 'camera'
-                              ? 'sparkles-outline'
-                              : 'camera-outline'
-                        }
+                        name="refresh-outline"
                         size={12}
                         color={COLORS.emeraldGlow}
                       />
-                      <Text style={styles.modeToggleText}>
-                        {capturedPhotoUri
-                          ? 'Retake'
-                          : scanViewMode === 'camera'
-                            ? 'Demo Label'
-                            : 'Live Camera'}
-                      </Text>
+                      <Text style={styles.retakeBadgeText}>Retake</Text>
                     </TouchableOpacity>
-                  </View>
+                  )}
+                </View>
 
-                  {/* State 1: Captured Product Photo */}
-                  {capturedPhotoUri ? (
-                    <View style={styles.capturedWrap}>
-                      <View style={styles.capturedImageFrame}>
+                {/* State 1: Photo Captured (Scanning or Real OCR Result) */}
+                {capturedPhotoUri ? (
+                  <View style={styles.capturedWrap}>
+                    {isScanning ? (
+                      <View style={styles.scanningFrame}>
                         <Image
                           source={{ uri: capturedPhotoUri }}
-                          style={styles.capturedImage}
+                          style={styles.capturedImageDim}
                           resizeMode="cover"
                         />
-                        <View style={styles.capturedBadge}>
-                          <Ionicons
-                            name="checkmark-circle"
-                            size={14}
+                        <View style={styles.scanningOverlay}>
+                          <ActivityIndicator
+                            size="large"
                             color={COLORS.emeraldGlow}
                           />
-                          <Text style={styles.capturedBadgeText}>
-                            Photo captured
+                          <Text style={styles.scanningTitle}>
+                            {scanStage || 'Reading label...'}
                           </Text>
-                        </View>
-                      </View>
-
-                      <View style={styles.capturedActionsRow}>
-                        <TouchableOpacity
-                          activeOpacity={0.84}
-                          onPress={handleRetake}
-                          style={styles.secondaryDarkBtn}
-                        >
-                          <Ionicons
-                            name="camera-outline"
-                            size={15}
-                            color={COLORS.textOnDark}
-                          />
-                          <Text style={styles.secondaryDarkBtnText}>Retake</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          activeOpacity={0.84}
-                          onPress={handlePickFromGallery}
-                          style={styles.secondaryDarkBtn}
-                        >
-                          <Ionicons
-                            name="images-outline"
-                            size={15}
-                            color={COLORS.textOnDark}
-                          />
-                          <Text style={styles.secondaryDarkBtnText}>
-                            Gallery
+                          <Text style={styles.scanningSub}>
+                            Extracting ingredients & matching brand online
                           </Text>
-                        </TouchableOpacity>
-                      </View>
-
-                      {/* Confirm/Edit INCI list alongside captured photo */}
-                      <View style={styles.capturedDetailsCard}>
-                        <Text style={styles.pasteFieldLabel}>
-                          CAPTURED PRODUCT DETAILS
-                        </Text>
-                        <TextInput
-                          value={productName}
-                          onChangeText={(text) => {
-                            setProductName(text);
-                            setSelectedSampleId('');
-                          }}
-                          placeholder="Product name"
-                          placeholderTextColor={COLORS.textMuted}
-                          style={styles.compactNameInput}
-                        />
-                        <Text style={styles.capturedHelper}>
-                          Live OCR is simulated in Expo Go/Web preview. Review
-                          or paste the label’s INCI text below, then tap Analyze
-                          Ingredients.
-                        </Text>
-                        <TextInput
-                          value={rawIngredients}
-                          onChangeText={(text) => {
-                            setRawIngredients(text);
-                            setSelectedSampleId('');
-                            if (
-                              validationError &&
-                              parseIngredientList(text).length > 0
-                            ) {
-                              setValidationError(null);
-                            }
-                          }}
-                          multiline
-                          textAlignVertical="top"
-                          placeholder="Paste INCI ingredients from the bottle..."
-                          placeholderTextColor={COLORS.textMuted}
-                          style={styles.compactInciInput}
-                          autoCapitalize="none"
-                          autoCorrect={false}
-                        />
-                      </View>
-                    </View>
-                  ) : scanViewMode === 'camera' ? (
-                    /* State 2: Live Camera or Permission Prompt */
-                    canShowLiveCamera ? (
-                      <View style={styles.cameraStage}>
-                        <View
-                          style={styles.cameraFrame}
-                          onLayout={(e) => {
-                            const h = e.nativeEvent.layout.height;
-                            if (h > 80) setLabelCardHeight(h);
-                          }}
-                        >
-                          <CameraView
-                            ref={cameraRef}
-                            style={styles.cameraPreview}
-                            facing={facing}
-                            enableTorch={Platform.OS !== 'web' ? torchOn : false}
-                            onMountError={(event) => {
-                              setCameraError(
-                                event?.message ||
-                                  'Camera failed to start on this device.'
-                              );
-                            }}
-                          />
-
-                          {/* Viewfinder corners & scan beam overlay */}
-                          <View
-                            pointerEvents="none"
-                            style={styles.cameraOverlay}
-                          >
-                            <View style={[styles.corner, styles.cornerTL]} />
-                            <View style={[styles.corner, styles.cornerTR]} />
-                            <View style={[styles.corner, styles.cornerBL]} />
-                            <View style={[styles.corner, styles.cornerBR]} />
-
-                            <Animated.View
-                              style={[
-                                styles.scanLine,
-                                {
-                                  transform: [
-                                    { translateY: scanLineTranslateY },
-                                  ],
-                                },
-                              ]}
-                            />
-                          </View>
-
-                          {/* Top Floating Camera Controls */}
-                          <View style={styles.cameraTopControls}>
-                            {Platform.OS !== 'web' ? (
-                              <TouchableOpacity
-                                accessibilityLabel="Toggle flashlight"
-                                activeOpacity={0.82}
-                                onPress={() => setTorchOn((prev) => !prev)}
-                                style={[
-                                  styles.camControlBtn,
-                                  torchOn && styles.camControlBtnActive,
-                                ]}
-                              >
-                                <Ionicons
-                                  name={torchOn ? 'flash' : 'flash-outline'}
-                                  size={18}
-                                  color={
-                                    torchOn
-                                      ? COLORS.forestBg
-                                      : COLORS.textOnDark
-                                  }
-                                />
-                              </TouchableOpacity>
-                            ) : (
-                              <View />
-                            )}
-
-                            <TouchableOpacity
-                              accessibilityLabel="Flip camera"
-                              activeOpacity={0.82}
-                              onPress={() =>
-                                setFacing((prev) =>
-                                  prev === 'back' ? 'front' : 'back'
-                                )
-                              }
-                              style={styles.camControlBtn}
-                            >
-                              <Ionicons
-                                name="camera-reverse-outline"
-                                size={19}
-                                color={COLORS.textOnDark}
-                              />
-                            </TouchableOpacity>
-                          </View>
-                        </View>
-
-                        {/* Camera Shutter Bar */}
-                        <View style={styles.shutterBar}>
-                          <TouchableOpacity
-                            accessibilityLabel="Pick from gallery"
-                            activeOpacity={0.84}
-                            onPress={handlePickFromGallery}
-                            style={styles.shutterSideBtn}
-                          >
-                            <Ionicons
-                              name="images-outline"
-                              size={20}
-                              color={COLORS.textOnDark}
-                            />
-                            <Text style={styles.shutterSideLabel}>Gallery</Text>
-                          </TouchableOpacity>
-
-                          <TouchableOpacity
-                            accessibilityLabel="Take product photo"
-                            activeOpacity={0.84}
-                            onPress={handleTakePhoto}
-                            disabled={isCapturing}
-                            style={styles.shutterOuter}
-                          >
-                            <View style={styles.shutterInner}>
-                              {isCapturing ? (
-                                <ActivityIndicator
-                                  size="small"
-                                  color={COLORS.forestBg}
-                                />
-                              ) : (
-                                <Ionicons
-                                  name="camera"
-                                  size={22}
-                                  color={COLORS.forestBg}
-                                />
-                              )}
-                            </View>
-                          </TouchableOpacity>
-
-                          <TouchableOpacity
-                            accessibilityLabel="Switch to demo label"
-                            activeOpacity={0.84}
-                            onPress={() => setScanViewMode('demo')}
-                            style={styles.shutterSideBtn}
-                          >
-                            <Ionicons
-                              name="sparkles-outline"
-                              size={20}
-                              color={COLORS.emeraldGlow}
-                            />
-                            <Text style={styles.shutterSideLabel}>Demo</Text>
-                          </TouchableOpacity>
                         </View>
                       </View>
                     ) : (
-                      /* Permission Request or No-Webcam Fallback */
-                      <View style={styles.permissionCard}>
-                        <View style={styles.permissionIconCircle}>
-                          <Ionicons
-                            name="camera-outline"
-                            size={30}
-                            color={COLORS.emeraldGlow}
-                          />
-                        </View>
-                        <Text style={styles.permissionTitle}>
-                          {!cameraAvailable
-                            ? 'Camera unavailable in this browser'
-                            : cameraError
-                              ? 'Camera unavailable'
-                              : 'Scan a skincare product'}
-                        </Text>
-                        <Text style={styles.permissionBody}>
-                          {cameraError
-                            ? cameraError
-                            : !cameraAvailable
-                              ? 'Upload a bottle photo from your gallery or preview our live highlighted Demo Label.'
-                              : 'Grant camera access to photograph ingredient labels right inside PoreCheck.'}
-                        </Text>
-
-                        <View style={styles.permissionButtons}>
-                          {cameraAvailable && (
-                            <TouchableOpacity
-                              activeOpacity={0.86}
-                              onPress={handleRequestCamera}
-                              style={styles.permissionPrimaryBtn}
-                            >
-                              <Ionicons
-                                name="camera"
-                                size={16}
-                                color={COLORS.textOnDark}
+                      <>
+                        {/* Official Product Match Card OR Captured Photo */}
+                        {officialImageUrl || brandName ? (
+                          <View style={styles.matchPreviewCard}>
+                            <View style={styles.matchImgBox}>
+                              <Image
+                                source={{
+                                  uri: officialImageUrl || capturedPhotoUri,
+                                }}
+                                style={styles.matchImg}
+                                resizeMode={
+                                  officialImageUrl ? 'contain' : 'cover'
+                                }
                               />
-                              <Text style={styles.permissionPrimaryText}>
-                                Open Camera
+                            </View>
+                            <View style={styles.matchInfoCol}>
+                              {brandName ? (
+                                <Text style={styles.matchBrandEyebrow}>
+                                  {brandName.toUpperCase()}
+                                </Text>
+                              ) : null}
+                              <Text
+                                style={styles.matchProductTitle}
+                                numberOfLines={2}
+                              >
+                                {productName.trim() || 'Scanned Product'}
                               </Text>
-                            </TouchableOpacity>
-                          )}
-
-                          <TouchableOpacity
-                            activeOpacity={0.86}
-                            onPress={handlePickFromGallery}
-                            style={styles.permissionSecondaryBtn}
-                          >
-                            <Ionicons
-                              name="images-outline"
-                              size={16}
-                              color={COLORS.textOnDark}
-                            />
-                            <Text style={styles.permissionSecondaryText}>
-                              Pick from Gallery
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    )
-                  ) : (
-                    /* State 3: Interactive Auto-OCR Demo Preview */
-                    <View style={styles.frameArea}>
-                      <View style={[styles.corner, styles.cornerTL]} />
-                      <View style={[styles.corner, styles.cornerTR]} />
-                      <View style={[styles.corner, styles.cornerBL]} />
-                      <View style={[styles.corner, styles.cornerBR]} />
-
-                      <View
-                        style={styles.labelCard}
-                        onLayout={(e) => {
-                          const h = e.nativeEvent.layout.height;
-                          if (h > 40) setLabelCardHeight(h);
-                        }}
-                      >
-                        <View style={styles.labelHeader}>
-                          <Text
-                            style={styles.labelProductName}
-                            numberOfLines={1}
-                          >
-                            {productName.trim() || 'Custom Product'}
-                          </Text>
-                          <Text
-                            style={styles.labelProductMeta}
-                            numberOfLines={1}
-                          >
-                            {productMeta.trim() || `${parsedCount} items`}
-                          </Text>
-                        </View>
-
-                        <View style={styles.labelDivider} />
-
-                        {previewAnalysis.ingredients.length > 0 ? (
-                          <View style={styles.tokensWrap}>
-                            <Text style={styles.ingredientsPrefix}>
-                              INGREDIENTS:{' '}
-                            </Text>
-                            {previewAnalysis.ingredients.map((item, idx) =>
-                              renderIngredientToken(
-                                item,
-                                idx,
-                                previewAnalysis.ingredients.length
-                              )
+                              {matchSource && matchSource !== 'manual' && (
+                                <View style={styles.matchSourcePill}>
+                                  <Ionicons
+                                    name="checkmark-circle"
+                                    size={12}
+                                    color={COLORS.emeraldText}
+                                  />
+                                  <Text style={styles.matchSourceText}>
+                                    {MATCH_SOURCE_LABELS[matchSource]}
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
+                            {officialImageUrl && (
+                              <Image
+                                source={{ uri: capturedPhotoUri }}
+                                style={styles.originalMiniThumb}
+                                resizeMode="cover"
+                              />
                             )}
                           </View>
                         ) : (
-                          <Text style={styles.emptyPreviewText}>
-                            No ingredients loaded. Select a sample chip below or
-                            switch to Paste manually.
-                          </Text>
+                          <View style={styles.capturedImageFrame}>
+                            <Image
+                              source={{ uri: capturedPhotoUri }}
+                              style={styles.capturedImage}
+                              resizeMode="cover"
+                            />
+                            <View style={styles.capturedBadge}>
+                              <Ionicons
+                                name="camera"
+                                size={13}
+                                color={COLORS.emeraldGlow}
+                              />
+                              <Text style={styles.capturedBadgeText}>
+                                Captured photo
+                              </Text>
+                            </View>
+                          </View>
                         )}
 
+                        <View style={styles.capturedActionsRow}>
+                          <TouchableOpacity
+                            activeOpacity={0.84}
+                            onPress={handleRetake}
+                            style={styles.secondaryDarkBtn}
+                          >
+                            <Ionicons
+                              name="camera-outline"
+                              size={15}
+                              color={COLORS.textOnDark}
+                            />
+                            <Text style={styles.secondaryDarkBtnText}>
+                              Retake
+                            </Text>
+                          </TouchableOpacity>
+
+                          <TouchableOpacity
+                            activeOpacity={0.84}
+                            onPress={handlePickFromGallery}
+                            style={styles.secondaryDarkBtn}
+                          >
+                            <Ionicons
+                              name="images-outline"
+                              size={15}
+                              color={COLORS.textOnDark}
+                            />
+                            <Text style={styles.secondaryDarkBtnText}>
+                              Gallery
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+
+                        {scanNotice && (
+                          <View style={styles.noticeBanner}>
+                            <Ionicons
+                              name="information-circle-outline"
+                              size={16}
+                              color={COLORS.emeraldGlow}
+                            />
+                            <Text style={styles.noticeText}>{scanNotice}</Text>
+                          </View>
+                        )}
+
+                        {/* Editable Real OCR Extracted Details */}
+                        <View style={styles.capturedDetailsCard}>
+                          <View style={styles.detailsTwoCol}>
+                            <View style={styles.detailsColHalf}>
+                              <Text style={styles.pasteFieldLabel}>BRAND</Text>
+                              <TextInput
+                                value={brandName}
+                                onChangeText={setBrandName}
+                                placeholder="Brand (auto)"
+                                placeholderTextColor={COLORS.textMuted}
+                                style={styles.compactNameInput}
+                              />
+                            </View>
+                            <View style={styles.detailsColMain}>
+                              <Text style={styles.pasteFieldLabel}>
+                                PRODUCT NAME
+                              </Text>
+                              <TextInput
+                                value={productName}
+                                onChangeText={setProductName}
+                                placeholder="Product name"
+                                placeholderTextColor={COLORS.textMuted}
+                                style={styles.compactNameInput}
+                              />
+                            </View>
+                          </View>
+
+                          <View style={styles.pasteHeaderRow}>
+                            <Text style={styles.pasteFieldLabel}>
+                              EXTRACTED INGREDIENTS ({parsedCount})
+                            </Text>
+                            {rawIngredients.length > 0 && (
+                              <TouchableOpacity
+                                onPress={() => setRawIngredients('')}
+                                hitSlop={8}
+                              >
+                                <Text style={styles.clearLink}>Clear</Text>
+                              </TouchableOpacity>
+                            )}
+                          </View>
+
+                          <TextInput
+                            value={rawIngredients}
+                            onChangeText={(text) => {
+                              setRawIngredients(text);
+                              if (
+                                validationError &&
+                                parseIngredientList(text).length > 0
+                              ) {
+                                setValidationError(null);
+                              }
+                            }}
+                            multiline
+                            textAlignVertical="top"
+                            placeholder="Extracted INCI ingredients appear here. Edit or paste if the label was cut off..."
+                            placeholderTextColor={COLORS.textMuted}
+                            style={styles.compactInciInput}
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                          />
+                        </View>
+                      </>
+                    )}
+                  </View>
+                ) : canShowLiveCamera ? (
+                  /* State 2: Live Camera Viewfinder */
+                  <View style={styles.cameraStage}>
+                    <View
+                      style={styles.cameraFrame}
+                      onLayout={(e) => {
+                        const h = e.nativeEvent.layout.height;
+                        if (h > 80) setFrameHeight(h);
+                      }}
+                    >
+                      <CameraView
+                        ref={cameraRef}
+                        style={styles.cameraPreview}
+                        facing={facing}
+                        enableTorch={Platform.OS !== 'web' ? torchOn : false}
+                        onMountError={(event) => {
+                          setCameraError(
+                            event?.message ||
+                              'Camera failed to start on this device.'
+                          );
+                        }}
+                      />
+
+                      <View pointerEvents="none" style={styles.cameraOverlay}>
+                        <View style={[styles.corner, styles.cornerTL]} />
+                        <View style={[styles.corner, styles.cornerTR]} />
+                        <View style={[styles.corner, styles.cornerBL]} />
+                        <View style={[styles.corner, styles.cornerBR]} />
+
                         <Animated.View
-                          pointerEvents="none"
                           style={[
                             styles.scanLine,
-                            { transform: [{ translateY: scanLineTranslateY }] },
+                            {
+                              transform: [{ translateY: scanLineTranslateY }],
+                            },
                           ]}
                         />
                       </View>
-                    </View>
-                  )}
 
-                  {/* Viewfinder Footer */}
-                  <View style={styles.viewfinderFooter}>
-                    <Text style={styles.viewfinderCaption}>
-                      {triggerCount > 0
-                        ? `${triggerCount} potential ${triggerCount === 1 ? 'trigger' : 'triggers'} highlighted for your skin profile`
-                        : parsedCount > 0
-                          ? '0 triggers detected • Looks skin-safe'
-                          : 'Waiting for ingredient list...'}
-                    </Text>
-
-                    <View style={styles.legendMiniRow}>
-                      <View style={styles.legendMiniItem}>
-                        <View
-                          style={[
-                            styles.legendMiniDot,
-                            { backgroundColor: COLORS.coral },
-                          ]}
-                        />
-                        <Text style={styles.legendMiniText}>Pore clogger</Text>
-                      </View>
-                      <View style={styles.legendMiniItem}>
-                        <View
-                          style={[
-                            styles.legendMiniDot,
-                            { backgroundColor: COLORS.amber },
-                          ]}
-                        />
-                        <Text style={styles.legendMiniText}>Fungal trigger</Text>
-                      </View>
-                      <View style={styles.legendMiniItem}>
-                        <View
-                          style={[
-                            styles.legendMiniDot,
-                            { backgroundColor: COLORS.emeraldGlow },
-                          ]}
-                        />
-                        <Text style={styles.legendMiniText}>Key active</Text>
-                      </View>
-                    </View>
-                  </View>
-                </View>
-
-                {/* Sample Product Switcher */}
-                <View style={styles.samplesSection}>
-                  <Text style={styles.samplesLabel}>TRY A SAMPLE LABEL</Text>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.samplesScroll}
-                  >
-                    {SAMPLE_PRODUCTS.map((sample) => {
-                      const active = selectedSampleId === sample.id;
-                      return (
-                        <TouchableOpacity
-                          key={sample.id}
-                          activeOpacity={0.85}
-                          onPress={() => {
-                            handleSelectSample(sample);
-                            if (!capturedPhotoUri) {
-                              setScanViewMode('demo');
-                            }
-                          }}
-                          style={[
-                            styles.sampleChip,
-                            active && styles.sampleChipActive,
-                          ]}
-                        >
-                          <Text
+                      <View style={styles.cameraTopControls}>
+                        {Platform.OS !== 'web' ? (
+                          <TouchableOpacity
+                            accessibilityLabel="Toggle flashlight"
+                            activeOpacity={0.82}
+                            onPress={() => setTorchOn((prev) => !prev)}
                             style={[
-                              styles.sampleChipText,
-                              active && styles.sampleChipTextActive,
+                              styles.camControlBtn,
+                              torchOn && styles.camControlBtnActive,
                             ]}
                           >
-                            {sample.name}
+                            <Ionicons
+                              name={torchOn ? 'flash' : 'flash-outline'}
+                              size={18}
+                              color={
+                                torchOn ? COLORS.forestBg : COLORS.textOnDark
+                              }
+                            />
+                          </TouchableOpacity>
+                        ) : (
+                          <View />
+                        )}
+
+                        <TouchableOpacity
+                          accessibilityLabel="Flip camera"
+                          activeOpacity={0.82}
+                          onPress={() =>
+                            setFacing((prev) =>
+                              prev === 'back' ? 'front' : 'back'
+                            )
+                          }
+                          style={styles.camControlBtn}
+                        >
+                          <Ionicons
+                            name="camera-reverse-outline"
+                            size={19}
+                            color={COLORS.textOnDark}
+                          />
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    {/* Shutter Bar */}
+                    <View style={styles.shutterBar}>
+                      <TouchableOpacity
+                        accessibilityLabel="Pick from gallery"
+                        activeOpacity={0.84}
+                        onPress={handlePickFromGallery}
+                        style={styles.shutterSideBtn}
+                      >
+                        <Ionicons
+                          name="images-outline"
+                          size={21}
+                          color={COLORS.textOnDark}
+                        />
+                        <Text style={styles.shutterSideLabel}>Gallery</Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        accessibilityLabel="Take product photo"
+                        activeOpacity={0.84}
+                        onPress={handleTakePhoto}
+                        disabled={isCapturing}
+                        style={styles.shutterOuter}
+                      >
+                        <View style={styles.shutterInner}>
+                          {isCapturing ? (
+                            <ActivityIndicator
+                              size="small"
+                              color={COLORS.forestBg}
+                            />
+                          ) : (
+                            <Ionicons
+                              name="camera"
+                              size={24}
+                              color={COLORS.forestBg}
+                            />
+                          )}
+                        </View>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        accessibilityLabel="Switch to manual paste"
+                        activeOpacity={0.84}
+                        onPress={() => {
+                          setMode('paste');
+                          setValidationError(null);
+                        }}
+                        style={styles.shutterSideBtn}
+                      >
+                        <Ionicons
+                          name="document-text-outline"
+                          size={21}
+                          color={COLORS.emeraldGlow}
+                        />
+                        <Text style={styles.shutterSideLabel}>Paste</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : (
+                  /* State 3: Camera Permission Prompt or No-Webcam Fallback */
+                  <View style={styles.permissionCard}>
+                    <View style={styles.permissionIconCircle}>
+                      <Ionicons
+                        name="camera-outline"
+                        size={32}
+                        color={COLORS.emeraldGlow}
+                      />
+                    </View>
+                    <Text style={styles.permissionTitle}>
+                      {!cameraAvailable
+                        ? 'Camera unavailable in this browser'
+                        : cameraError
+                          ? 'Camera unavailable'
+                          : 'Scan a skincare product'}
+                    </Text>
+                    <Text style={styles.permissionBody}>
+                      {cameraError
+                        ? cameraError
+                        : !cameraAvailable
+                          ? 'Upload a bottle or back-label photo from your gallery to extract its ingredients automatically.'
+                          : 'Photograph the ingredient list or front label — PoreCheck extracts the real INCI text and finds the product online.'}
+                    </Text>
+
+                    <View style={styles.permissionButtons}>
+                      {cameraAvailable && (
+                        <TouchableOpacity
+                          activeOpacity={0.86}
+                          onPress={handleRequestCamera}
+                          style={styles.permissionPrimaryBtn}
+                        >
+                          <Ionicons
+                            name="camera"
+                            size={16}
+                            color={COLORS.textOnDark}
+                          />
+                          <Text style={styles.permissionPrimaryText}>
+                            Open Camera
                           </Text>
                         </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
+                      )}
+
+                      <TouchableOpacity
+                        activeOpacity={0.86}
+                        onPress={handlePickFromGallery}
+                        style={styles.permissionSecondaryBtn}
+                      >
+                        <Ionicons
+                          name="images-outline"
+                          size={16}
+                          color={COLORS.textOnDark}
+                        />
+                        <Text style={styles.permissionSecondaryText}>
+                          Pick from Gallery
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )}
+
+                <View style={styles.viewfinderFooter}>
+                  <Text style={styles.viewfinderCaption}>
+                    {geminiApiKey
+                      ? 'AI Vision + Web Search enabled • Real label extraction'
+                      : 'Real OCR + Online Brand & Ingredient Lookup'}
+                  </Text>
                 </View>
-              </>
+              </View>
             ) : (
               /* Paste Manually Mode */
               <View style={styles.pasteCard}>
-                <Text style={styles.pasteFieldLabel}>PRODUCT NAME</Text>
-                <TextInput
-                  value={productName}
-                  onChangeText={(text) => {
-                    setProductName(text);
-                    if (text !== DEFAULT_SAMPLE_PRODUCT.name) {
-                      setSelectedSampleId('');
-                    }
-                  }}
-                  placeholder="Product name (e.g. Daily Moisturizer)"
-                  placeholderTextColor={COLORS.textMuted}
-                  style={styles.nameInput}
-                  returnKeyType="next"
-                />
+                <View style={styles.detailsTwoCol}>
+                  <View style={styles.detailsColHalf}>
+                    <Text style={styles.pasteFieldLabel}>BRAND</Text>
+                    <TextInput
+                      value={brandName}
+                      onChangeText={setBrandName}
+                      placeholder="e.g. CeraVe"
+                      placeholderTextColor={COLORS.textMuted}
+                      style={styles.nameInput}
+                    />
+                  </View>
+                  <View style={styles.detailsColMain}>
+                    <Text style={styles.pasteFieldLabel}>PRODUCT NAME</Text>
+                    <TextInput
+                      value={productName}
+                      onChangeText={setProductName}
+                      placeholder="e.g. Moisturising Lotion"
+                      placeholderTextColor={COLORS.textMuted}
+                      style={styles.nameInput}
+                    />
+                  </View>
+                </View>
 
                 <View style={styles.pasteHeaderRow}>
                   <Text style={styles.pasteFieldLabel}>
@@ -923,15 +875,15 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                   </Text>
                   <View style={styles.pasteActionsRow}>
                     <TouchableOpacity
-                      onPress={handleResetSample}
+                      onPress={handleFillExamplePaste}
                       hitSlop={8}
                       activeOpacity={0.75}
                     >
-                      <Text style={styles.resetLink}>Reset sample</Text>
+                      <Text style={styles.resetLink}>Try example</Text>
                     </TouchableOpacity>
                     <Text style={styles.actionDivider}>•</Text>
                     <TouchableOpacity
-                      onPress={handleClear}
+                      onPress={handleClearPaste}
                       hitSlop={8}
                       activeOpacity={0.75}
                     >
@@ -944,7 +896,6 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                   value={rawIngredients}
                   onChangeText={(text) => {
                     setRawIngredients(text);
-                    setSelectedSampleId('');
                     if (
                       validationError &&
                       parseIngredientList(text).length > 0
@@ -954,7 +905,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                   }}
                   multiline
                   textAlignVertical="top"
-                  placeholder="Paste INCI ingredients separated by commas, e.g. Aqua, Glycerin, Niacinamide, Isopropyl Myristate..."
+                  placeholder="Paste INCI ingredients separated by commas, e.g. Aqua, Glycerin, Niacinamide, Ceramide NP..."
                   placeholderTextColor={COLORS.textMuted}
                   style={styles.inciInput}
                   autoCapitalize="none"
@@ -962,8 +913,8 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                 />
 
                 <Text style={styles.pasteTip}>
-                  Tip: Copy ingredients directly from Sephora, Ulta, or brand
-                  websites.
+                  Tip: Copy ingredients directly from Sephora, Ulta, Trendyol,
+                  or brand websites.
                 </Text>
               </View>
             )}
@@ -985,10 +936,17 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
             <TouchableOpacity
               activeOpacity={0.88}
               onPress={handleAnalyze}
-              style={styles.analyzeBtn}
+              disabled={isScanning}
+              style={[styles.analyzeBtn, isScanning && styles.analyzeBtnDisabled]}
             >
-              <Ionicons name="sparkles" size={18} color={COLORS.textOnDark} />
-              <Text style={styles.analyzeBtnText}>Analyze Ingredients</Text>
+              {isScanning ? (
+                <ActivityIndicator size="small" color={COLORS.textOnDark} />
+              ) : (
+                <Ionicons name="sparkles" size={18} color={COLORS.textOnDark} />
+              )}
+              <Text style={styles.analyzeBtnText}>
+                {isScanning ? 'Scanning Product...' : 'Analyze Ingredients'}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1129,10 +1087,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.textOnDarkMuted,
   },
-  modeToggleBadge: {
+  retakeBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
     backgroundColor: COLORS.forestSurface,
     borderWidth: 1,
     borderColor: COLORS.forestBorder,
@@ -1140,7 +1098,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
-  modeToggleText: {
+  retakeBadgeText: {
     fontSize: 11,
     fontWeight: '700',
     color: COLORS.textOnDark,
@@ -1150,7 +1108,7 @@ const styles = StyleSheet.create({
   },
   cameraFrame: {
     position: 'relative',
-    height: 290,
+    height: 330,
     borderRadius: RADIUS.xl,
     overflow: 'hidden',
     backgroundColor: '#05140E',
@@ -1167,7 +1125,51 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    margin: 14,
+    margin: 16,
+  },
+  corner: {
+    position: 'absolute',
+    width: 20,
+    height: 20,
+    borderColor: COLORS.emeraldGlow,
+    opacity: 0.9,
+  },
+  cornerTL: {
+    top: 4,
+    left: 0,
+    borderTopWidth: 2.5,
+    borderLeftWidth: 2.5,
+    borderTopLeftRadius: 6,
+  },
+  cornerTR: {
+    top: 4,
+    right: 0,
+    borderTopWidth: 2.5,
+    borderRightWidth: 2.5,
+    borderTopRightRadius: 6,
+  },
+  cornerBL: {
+    bottom: 4,
+    left: 0,
+    borderBottomWidth: 2.5,
+    borderLeftWidth: 2.5,
+    borderBottomLeftRadius: 6,
+  },
+  cornerBR: {
+    bottom: 4,
+    right: 0,
+    borderBottomWidth: 2.5,
+    borderRightWidth: 2.5,
+    borderBottomRightRadius: 6,
+  },
+  scanLine: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    height: 2,
+    backgroundColor: COLORS.emeraldGlow,
+    opacity: 0.72,
   },
   cameraTopControls: {
     position: 'absolute',
@@ -1179,10 +1181,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   camControlBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(10, 36, 27, 0.72)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(10, 36, 27, 0.74)',
     borderWidth: 1,
     borderColor: 'rgba(159, 194, 179, 0.35)',
     alignItems: 'center',
@@ -1201,7 +1203,7 @@ const styles = StyleSheet.create({
   shutterSideBtn: {
     alignItems: 'center',
     gap: 3,
-    minWidth: 64,
+    minWidth: 68,
     paddingVertical: 6,
   },
   shutterSideLabel: {
@@ -1210,9 +1212,9 @@ const styles = StyleSheet.create({
     color: COLORS.textOnDarkMuted,
   },
   shutterOuter: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+    width: 70,
+    height: 70,
+    borderRadius: 35,
     borderWidth: 3,
     borderColor: COLORS.emeraldGlow,
     alignItems: 'center',
@@ -1220,9 +1222,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(67, 186, 141, 0.14)',
   },
   shutterInner: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: COLORS.labelBg,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1232,15 +1234,15 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.xl,
     borderWidth: 1,
     borderColor: COLORS.forestBorder,
-    paddingVertical: SPACING.xxl,
+    paddingVertical: SPACING.xxxl,
     paddingHorizontal: SPACING.lg,
     alignItems: 'center',
     gap: SPACING.sm,
   },
   permissionIconCircle: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
+    width: 62,
+    height: 62,
+    borderRadius: 31,
     backgroundColor: COLORS.forestTrack,
     borderWidth: 1,
     borderColor: COLORS.forestBorder,
@@ -1249,7 +1251,7 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   permissionTitle: {
-    fontSize: 16.5,
+    fontSize: 17,
     fontWeight: '800',
     color: COLORS.textOnDark,
     textAlign: 'center',
@@ -1300,9 +1302,110 @@ const styles = StyleSheet.create({
   capturedWrap: {
     gap: SPACING.md,
   },
+  scanningFrame: {
+    position: 'relative',
+    height: 260,
+    borderRadius: RADIUS.xl,
+    overflow: 'hidden',
+    backgroundColor: '#05140E',
+    borderWidth: 1.5,
+    borderColor: COLORS.emeraldGlow,
+  },
+  capturedImageDim: {
+    width: '100%',
+    height: '100%',
+    opacity: 0.36,
+  },
+  scanningOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.xl,
+    gap: 8,
+  },
+  scanningTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: COLORS.textOnDark,
+    textAlign: 'center',
+    marginTop: 6,
+  },
+  scanningSub: {
+    fontSize: 12.5,
+    color: COLORS.textOnDarkMuted,
+    textAlign: 'center',
+  },
+  matchPreviewCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    backgroundColor: COLORS.labelBg,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1.5,
+    borderColor: COLORS.emeraldGlow,
+    padding: SPACING.md,
+  },
+  matchImgBox: {
+    width: 68,
+    height: 68,
+    borderRadius: RADIUS.md,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  matchImg: {
+    width: '100%',
+    height: '100%',
+  },
+  matchInfoCol: {
+    flex: 1,
+    gap: 3,
+  },
+  matchBrandEyebrow: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    color: COLORS.emeraldText,
+  },
+  matchProductTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+    lineHeight: 20,
+  },
+  matchSourcePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    backgroundColor: COLORS.emeraldSoft,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginTop: 2,
+  },
+  matchSourceText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: COLORS.emeraldText,
+  },
+  originalMiniThumb: {
+    width: 36,
+    height: 36,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+  },
   capturedImageFrame: {
     position: 'relative',
-    height: 200,
+    height: 170,
     borderRadius: RADIUS.xl,
     overflow: 'hidden',
     backgroundColor: '#05140E',
@@ -1351,30 +1454,54 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.textOnDark,
   },
+  noticeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(67, 186, 141, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(67, 186, 141, 0.35)',
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 9,
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: COLORS.textOnDark,
+    fontWeight: '500',
+  },
   capturedDetailsCard: {
     backgroundColor: COLORS.cardTint,
     borderRadius: RADIUS.xl,
     padding: SPACING.md,
     gap: 6,
   },
+  detailsTwoCol: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  detailsColHalf: {
+    flex: 0.42,
+  },
+  detailsColMain: {
+    flex: 0.58,
+  },
   compactNameInput: {
     backgroundColor: COLORS.cardWhite,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     borderRadius: RADIUS.md,
-    paddingHorizontal: 11,
+    paddingHorizontal: 10,
     paddingVertical: 8,
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '700',
     color: COLORS.textPrimary,
-  },
-  capturedHelper: {
-    fontSize: 11.5,
-    lineHeight: 16,
-    color: COLORS.textSecondary,
+    marginBottom: 4,
   },
   compactInciInput: {
-    minHeight: 82,
+    minHeight: 102,
     backgroundColor: COLORS.cardWhite,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
@@ -1384,227 +1511,15 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: COLORS.textPrimary,
   },
-  frameArea: {
-    position: 'relative',
-    paddingVertical: SPACING.md,
-    paddingHorizontal: 6,
-  },
-  corner: {
-    position: 'absolute',
-    width: 18,
-    height: 18,
-    borderColor: COLORS.emeraldGlow,
-    opacity: 0.85,
-  },
-  cornerTL: {
-    top: 4,
-    left: 0,
-    borderTopWidth: 2,
-    borderLeftWidth: 2,
-    borderTopLeftRadius: 6,
-  },
-  cornerTR: {
-    top: 4,
-    right: 0,
-    borderTopWidth: 2,
-    borderRightWidth: 2,
-    borderTopRightRadius: 6,
-  },
-  cornerBL: {
-    bottom: 4,
-    left: 0,
-    borderBottomWidth: 2,
-    borderLeftWidth: 2,
-    borderBottomLeftRadius: 6,
-  },
-  cornerBR: {
-    bottom: 4,
-    right: 0,
-    borderBottomWidth: 2,
-    borderRightWidth: 2,
-    borderBottomRightRadius: 6,
-  },
-  labelCard: {
-    position: 'relative',
-    overflow: 'hidden',
-    backgroundColor: COLORS.labelBg,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1.5,
-    borderColor: '#56B892',
-    padding: SPACING.lg,
-  },
-  labelHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: SPACING.sm,
-  },
-  labelProductName: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-  },
-  labelProductMeta: {
-    fontSize: 11.5,
-    fontWeight: '500',
-    color: COLORS.textMuted,
-  },
-  labelDivider: {
-    height: 1,
-    backgroundColor: COLORS.borderLight,
-    marginVertical: SPACING.sm,
-  },
-  tokensWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    rowGap: 5,
-  },
-  ingredientsPrefix: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    color: COLORS.textPrimary,
-    letterSpacing: 0.2,
-  },
-  tokenGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginRight: 3,
-  },
-  tokenPlain: {
-    paddingHorizontal: 1,
-    paddingVertical: 1,
-  },
-  tokenPlainText: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: COLORS.textSecondary,
-    fontWeight: '500',
-  },
-  tokenDanger: {
-    backgroundColor: COLORS.coralSoft,
-    borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-  },
-  tokenDangerText: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    fontWeight: '700',
-    color: COLORS.coralText,
-  },
-  tokenWarning: {
-    backgroundColor: COLORS.amberSoft,
-    borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-  },
-  tokenWarningText: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    fontWeight: '700',
-    color: COLORS.amberText,
-  },
-  tokenBeneficial: {
-    backgroundColor: COLORS.emeraldSoft,
-    borderRadius: 6,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-  },
-  tokenBeneficialText: {
-    fontSize: 12.5,
-    lineHeight: 18,
-    fontWeight: '700',
-    color: COLORS.emeraldText,
-  },
-  tokenPunctuation: {
-    fontSize: 13,
-    color: COLORS.textSecondary,
-    marginLeft: 1,
-  },
-  emptyPreviewText: {
-    fontSize: 13,
-    lineHeight: 19,
-    color: COLORS.textMuted,
-    fontStyle: 'italic',
-  },
-  scanLine: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 0,
-    height: 2,
-    backgroundColor: COLORS.emeraldGlow,
-    opacity: 0.65,
-  },
   viewfinderFooter: {
     marginTop: SPACING.md,
     alignItems: 'center',
-    gap: 6,
   },
   viewfinderCaption: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '500',
     color: COLORS.textOnDarkMuted,
     textAlign: 'center',
-  },
-  legendMiniRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexWrap: 'wrap',
-    gap: SPACING.md,
-  },
-  legendMiniItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  legendMiniDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-  },
-  legendMiniText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: COLORS.textOnDarkMuted,
-  },
-  samplesSection: {
-    marginTop: SPACING.md,
-  },
-  samplesLabel: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    letterSpacing: 1,
-    color: COLORS.textOnDarkMuted,
-    marginBottom: SPACING.sm,
-  },
-  samplesScroll: {
-    gap: SPACING.sm,
-    paddingRight: SPACING.sm,
-  },
-  sampleChip: {
-    backgroundColor: COLORS.forestSurface,
-    borderWidth: 1,
-    borderColor: COLORS.forestBorder,
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  sampleChipActive: {
-    backgroundColor: COLORS.labelBg,
-    borderColor: COLORS.labelBg,
-  },
-  sampleChipText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: COLORS.textOnDark,
-  },
-  sampleChipTextActive: {
-    color: COLORS.forestBg,
-    fontWeight: '700',
   },
   pasteCard: {
     backgroundColor: COLORS.cardTint,
@@ -1614,7 +1529,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderLight,
   },
   pasteFieldLabel: {
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: '800',
     letterSpacing: 0.7,
     color: COLORS.emeraldText,
@@ -1625,9 +1540,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.borderLight,
     borderRadius: RADIUS.md,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 10,
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '600',
     color: COLORS.textPrimary,
     marginBottom: SPACING.md,
@@ -1644,7 +1559,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginBottom: 6,
+    marginBottom: 4,
   },
   resetLink: {
     fontSize: 12,
@@ -1661,7 +1576,7 @@ const styles = StyleSheet.create({
     color: COLORS.coralText,
   },
   inciInput: {
-    minHeight: 196,
+    minHeight: 200,
     backgroundColor: COLORS.cardWhite,
     borderWidth: 1,
     borderColor: COLORS.borderLight,
@@ -1710,6 +1625,9 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.emerald,
     borderRadius: RADIUS.xl,
     paddingVertical: 15,
+  },
+  analyzeBtnDisabled: {
+    opacity: 0.65,
   },
   analyzeBtnText: {
     fontSize: 15.5,

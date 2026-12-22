@@ -1,8 +1,9 @@
-import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { Platform, StyleSheet, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { FloatingTabBar } from './src/components/FloatingTabBar';
@@ -18,6 +19,10 @@ import { SearchScreen } from './src/screens/SearchScreen';
 import { ShelfScreen } from './src/screens/ShelfScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import { COLORS } from './src/theme/theme';
+
+if (Platform.OS !== 'web') {
+  SplashScreen.preventAutoHideAsync().catch(() => undefined);
+}
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator<MainTabParamList>();
@@ -39,6 +44,12 @@ function MainTabsNavigator() {
 
 function AppNavigator() {
   const { hydrated, hasCompletedOnboarding } = useApp();
+
+  useEffect(() => {
+    if (hydrated && Platform.OS !== 'web') {
+      SplashScreen.hideAsync().catch(() => undefined);
+    }
+  }, [hydrated]);
 
   if (!hydrated) {
     return (

@@ -139,23 +139,27 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
             {filteredItems.map(({ item, analysis }) => {
               const needsSwap = analysis.score < 50;
               const isCaution = analysis.score >= 50 && analysis.score < 75;
+              const thumbUri = item.officialImageUrl || item.photoUri;
 
               const scoreBoxStyle = needsSwap
                 ? {
                     bg: COLORS.coralSoft,
                     border: COLORS.coralBorder,
                     text: COLORS.coralText,
+                    badgeBg: COLORS.coral,
                   }
                 : isCaution
                   ? {
                       bg: COLORS.amberSoft,
                       border: COLORS.amberBorder,
                       text: COLORS.amberText,
+                      badgeBg: COLORS.amber,
                     }
                   : {
                       bg: COLORS.safeSoft,
                       border: COLORS.safeBorder,
                       text: COLORS.emeraldText,
+                      badgeBg: COLORS.emerald,
                     };
 
               return (
@@ -165,16 +169,46 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                   onPress={() =>
                     navigation.navigate('Result', {
                       productName: item.name,
+                      brand: item.brand,
                       productMeta: item.meta,
                       category: item.category,
                       rawIngredients: item.rawIngredients,
                       photoUri: item.photoUri,
+                      officialImageUrl: item.officialImageUrl,
+                      matchSource: item.matchSource,
                       shelfItemId: item.id,
                     })
                   }
                   style={styles.productCard}
                 >
-                  <View style={styles.scoreWrap}>
+                  {thumbUri ? (
+                    <View style={styles.thumbWrap}>
+                      <View
+                        style={[
+                          styles.thumbBox,
+                          item.officialImageUrl && styles.thumbBoxStudio,
+                        ]}
+                      >
+                        <Image
+                          source={{ uri: thumbUri }}
+                          style={styles.thumbImg}
+                          resizeMode={
+                            item.officialImageUrl ? 'contain' : 'cover'
+                          }
+                        />
+                      </View>
+                      <View
+                        style={[
+                          styles.scoreOverlayBadge,
+                          { backgroundColor: scoreBoxStyle.badgeBg },
+                        ]}
+                      >
+                        <Text style={styles.scoreOverlayText}>
+                          {analysis.score}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : (
                     <View
                       style={[
                         styles.scoreSquare,
@@ -193,15 +227,14 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                         {analysis.score}
                       </Text>
                     </View>
-                    {item.photoUri && (
-                      <Image
-                        source={{ uri: item.photoUri }}
-                        style={styles.photoDot}
-                      />
-                    )}
-                  </View>
+                  )}
 
                   <View style={styles.cardMiddle}>
+                    {item.brand ? (
+                      <Text style={styles.brandEyebrow} numberOfLines={1}>
+                        {item.brand.toUpperCase()}
+                      </Text>
+                    ) : null}
                     <Text style={styles.productName} numberOfLines={1}>
                       {item.name}
                     </Text>
@@ -370,12 +403,49 @@ const styles = StyleSheet.create({
     padding: SPACING.md,
     ...SHADOW,
   },
-  scoreWrap: {
+  thumbWrap: {
     position: 'relative',
+    width: 54,
+    height: 54,
+  },
+  thumbBox: {
+    width: 54,
+    height: 54,
+    borderRadius: RADIUS.md,
+    overflow: 'hidden',
+    backgroundColor: COLORS.neutralSoft,
+  },
+  thumbBoxStudio: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: COLORS.borderSubtle,
+    padding: 3,
+  },
+  thumbImg: {
+    width: '100%',
+    height: '100%',
+  },
+  scoreOverlayBadge: {
+    position: 'absolute',
+    bottom: -4,
+    right: -5,
+    minWidth: 24,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: COLORS.cardWhite,
+  },
+  scoreOverlayText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
   scoreSquare: {
-    width: 48,
-    height: 48,
+    width: 50,
+    height: 50,
     borderRadius: RADIUS.md,
     borderWidth: 1,
     alignItems: 'center',
@@ -385,19 +455,15 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '800',
   },
-  photoDot: {
-    position: 'absolute',
-    bottom: -4,
-    right: -4,
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    borderColor: COLORS.cardWhite,
-  },
   cardMiddle: {
     flex: 1,
-    gap: 5,
+    gap: 3,
+  },
+  brandEyebrow: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    color: COLORS.emeraldText,
   },
   productName: {
     fontSize: 14.5,
@@ -409,6 +475,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 6,
+    marginTop: 1,
   },
   categoryTag: {
     backgroundColor: COLORS.neutralSoft,
