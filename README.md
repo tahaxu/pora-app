@@ -10,17 +10,17 @@
 - **Çoklu Dil Desteği (Tier-1 + Türkçe):** `Profile → Language` menüsünden **13 dil** (English, Türkçe, Deutsch, Français, Español, Italiano, Nederlands, Svenska, Dansk, Norsk, Suomi, 日本語, 한국어) anlık olarak seçilir ve cihazda saklanır. Tüm arayüz metinleri, AI arama/analiz açıklamaları ve yerel içeriklerin klinik detayları (INCI adları korunarak) seçili dilde gösterilir.
 - **3 Ücretsiz Tarama & 5 Ücretsiz Arama Hakkı + Paywall:** Ücretsiz kullanıcıların tarama (3 hak) ve `Ingredient Search` arama (5 hak) kotası `AsyncStorage` üzerinde tutulur; kalan haklar ilgili ekranlarda ve Profilde gösterilir. Tarama hakkı dolduğunda Paywall açılır; arama hakkı dolduğunda ise kullanıcı içerik aratmaya devam edebilir ancak sonuçlar bulanık/okunmaz ve kilitli gösterilir. Yıllık plan **3 gün ücretsiz denemeli** ve App Store uyumlu fiyat/yasal bağlantı düzenine sahiptir.
 - **Ham Fotoğraf OCR, Raf Düzenleme & Veri Temizleme:** Kamera/galeriden alınan ham fotoğraflar AI ile yeniden üretilmeden/değiştirilmeden doğrudan içerik okuma akışına gönderilir. `Shelf` ekranında her ürünün marka ve ürün adı düzenlenebilir. `Profile` ayarlarında onaylı **Tüm Verileri Temizle** seçeneği ve `LEGAL_URLS` sabitini kullanan tek bir birleşik **Gizlilik ve Şartlar** modalı bulunur.
-- **Apple App Store Hazırlığı:** `app.json` içinde `ios.bundleIdentifier: "com.porecheck.app"`, `supportsTablet: false`, `ios.config.usesNonExemptEncryption: false`, `ios.privacyManifests` (`PrivacyInfo.xcprivacy`) ve Türkçe kamera/galeri izin açıklamaları yapılandırılmıştır; uygulama oylama için native `expo-store-review` kullanılır ve `eas.json` `production` profili `autoIncrement: true` ile Expo SDK 58 (Xcode 26 / iOS 26 uyumlu) için hazırdır.
+- **Apple App Store & RevenueCat Hazırlığı:** `app.json` içinde hem `ios.bundleIdentifier` hem `android.package` değerleri `"com.porecheck.app"` olarak ayarlanmıştır; `supportsTablet: false`, `ios.config.usesNonExemptEncryption: false`, `ios.privacyManifests` (`PrivacyInfo.xcprivacy`), `expo-notifications` ve Türkçe kamera/galeri izin açıklamaları yapılandırılmıştır. iOS abonelikleri RevenueCat (`pro` entitlement, `$rc_annual` / `$rc_monthly` / `$rc_weekly` paketleri) üzerinden yönetilir; `$rc_annual` 3 gün ücretsiz deneme başladığında 48 saat sonrasına tek seferlik yerel hatırlatma bildirimi planlanır (iptal/yeniden satın alımda önceki bildirimler temizlenir). Yasal bağlantılar `LEGAL_URLS` sabitinde Apple Standard EULA olarak tanımlıdır. Uygulama oylama için native `expo-store-review` kullanılır ve `eas.json` `production` profili `autoIncrement: true` ile Expo SDK 58 (Xcode 26 / iOS 26 uyumlu) için hazırdır.
 - **Markalı Açılış Ekranı & İkonlar:** `#0D2B20` koyu orman yeşili **PoreCheck** ikon seti ve Android 12+ uyumlu `expo-splash-screen`.
 
-## Ortam Değişkeni (`EXPO_PUBLIC_GEMINI_API_KEY`)
+## Ortam Değişkenleri (`EXPO_PUBLIC_GEMINI_API_KEY`, `EXPO_PUBLIC_RC_IOS_KEY`)
 
-Güvenlik için API anahtarı herkese açık GitHub deposuna gömülmez ve Profil ekranında anahtar giriş kutusu bulunmaz. Çalıştırmak için:
+Güvenlik için API anahtarları herkese açık GitHub deposuna gömülmez ve Profil ekranında anahtar giriş kutusu bulunmaz. Çalıştırmak için:
 - **Vercel Web:** *Project Settings → Environment Variables* içine `EXPO_PUBLIC_GEMINI_API_KEY` ekleyin ve **Redeploy** yapın.
-- **EAS Android APK:** Expo / EAS *Environment Variables* içine `EXPO_PUBLIC_GEMINI_API_KEY` ekleyin, ardından:
+- **EAS iOS Production Build:** Expo / EAS *Environment Variables* (`production`) içine hem `EXPO_PUBLIC_GEMINI_API_KEY` hem `EXPO_PUBLIC_RC_IOS_KEY` ekleyin, ardından:
   ```bash
-  npx eas-cli@latest build -p android --profile preview
+  npx eas-cli@latest build -p ios --profile production
   ```
-- **Yerel geliştirme:** `.env.local` içine `EXPO_PUBLIC_GEMINI_API_KEY=...` tanımlayın (Git'e gönderilmez).
+- **Yerel geliştirme:** `.env.local` içine `EXPO_PUBLIC_GEMINI_API_KEY=...` ve `EXPO_PUBLIC_RC_IOS_KEY=...` tanımlayın (Git'e gönderilmez).
 
 Detaylı ekran akışı için [PLAN.md](./PLAN.md) dosyasına bakabilirsiniz.

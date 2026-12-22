@@ -32,7 +32,7 @@
       }
     },
     "android": {
-      "package": "com.tahaxu.porecheck",
+      "package": "com.porecheck.app",
       "adaptiveIcon": {
         "backgroundColor": "#0D2B20",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -73,7 +73,8 @@
           "microphonePermission": false
         }
       ],
-      "expo-font"
+      "expo-font",
+      "expo-notifications"
     ],
     "extra": {
       "eas": {

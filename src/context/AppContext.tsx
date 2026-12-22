@@ -9,6 +9,18 @@ import React, {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { INITIAL_SHELF_PRODUCTS } from '../data/samples';
 import { clearIngredientTranslationCache } from '../i18n/ingredientTranslation';
+import {
+  getCustomerInfoSafe,
+  hasActiveProEntitlement,
+  inferPlanFromCustomerInfo,
+  initRevenueCat,
+  isRevenueCatSupported,
+  restoreRevenueCatPurchases,
+  shouldCancelTrialReminder,
+  subscribeToCustomerInfoUpdates,
+  type CustomerInfo,
+} from '../services/purchasesService';
+import { cancelTrialReminderNotifications } from '../services/trialNotifications';
 import type {
   IngredientRecord,
   ProPlan,
@@ -73,8 +85,8 @@ interface AppContextValue {
   mergeDynamicIngredients: (records: IngredientRecord[]) => void;
   completeOnboarding: () => void;
   resetOnboarding: () => void;
-  activatePro: (plan: ProPlan) => void;
-  restorePurchases: () => boolean;
+  syncProStatus: (isPro: boolean, plan?: ProPlan) => void;
+  restorePurchases: () => Promise<{ ok: boolean; isPro: boolean; error?: string }>;
   incrementFreeScansUsed: () => void;
   saveToShelf: (item: SaveShelfInput) => ShelfProduct;
   updateShelfItem: (
@@ -117,8 +129,8 @@ const AppContext = createContext<AppContextValue>({
   mergeDynamicIngredients: () => undefined,
   completeOnboarding: () => undefined,
   resetOnboarding: () => undefined,
-  activatePro: () => undefined,
-  restorePurchases: () => false,
+  syncProStatus: () => undefined,
+  restorePurchases: async () => ({ ok: true, isPro: false }),
   incrementFreeScansUsed: () => undefined,
   saveToShelf: (item) => ({
     id: item.id ?? `shelf-${Date.now()}`,
@@ -219,6 +231,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     [persist]
   );
 
+  useEffect(() => {
+    let mounted = true;
+    const ready = initRevenueCat();
+    if (!ready) return;
+
+    const applyCustomerInfo = (info: CustomerInfo) => {
+      if (!mounted) return;
+      const active = hasActiveProEntitlement(info);
+      const plan = inferPlanFromCustomerInfo(info);
+      updateState((prev) => ({
+        ...prev,
+        isPro: active,
+        proPlan: active ? plan : prev.proPlan,
+      }));
+      if (shouldCancelTrialReminder(info)) {
+        void cancelTrialReminderNotifications();
+      }
+    };
+
+    getCustomerInfoSafe().then((info) => {
+      if (info) applyCustomerInfo(info);
+    });
+
+    const unsubscribe = subscribeToCustomerInfoUpdates(applyCustomerInfo);
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [updateState]);
+
   const setProfile = useCallback(
     (nextProfile: SkinProfile) => {
       updateState((prev) => ({ ...prev, profile: nextProfile }));
@@ -258,20 +300,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     updateState((prev) => ({ ...prev, hasCompletedOnboarding: false }));
   }, [updateState]);
 
-  const activatePro = useCallback(
-    (plan: ProPlan) => {
+  const syncProStatus = useCallback(
+    (isPro: boolean, plan?: ProPlan) => {
       updateState((prev) => ({
         ...prev,
-        isPro: true,
-        proPlan: plan,
+        isPro,
+        proPlan: isPro && plan ? plan : prev.proPlan,
       }));
     },
     [updateState]
   );
 
-  const restorePurchases = useCallback(() => {
-    return state.isPro;
-  }, [state.isPro]);
+  const restorePurchases = useCallback(async () => {
+    if (isRevenueCatSupported()) {
+      const res = await restoreRevenueCatPurchases();
+      if (!res.ok) {
+        return { ok: false, isPro: false, error: res.error };
+      }
+      updateState((prev) => ({
+        ...prev,
+        isPro: res.isPro,
+        proPlan: res.isPro ? res.plan : prev.proPlan,
+      }));
+      if (shouldCancelTrialReminder(res.customerInfo)) {
+        void cancelTrialReminderNotifications();
+      }
+      return { ok: true, isPro: res.isPro };
+    }
+    return { ok: true, isPro: state.isPro };
+  }, [state.isPro, updateState]);
 
   const incrementFreeScansUsed = useCallback(() => {
     updateState((prev) => {
@@ -421,6 +478,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       // Ignore storage removal errors.
     }
     await clearIngredientTranslationCache();
+    await cancelTrialReminderNotifications();
     const clearedState: PersistedState = {
       hasCompletedOnboarding: true,
       profile: DEFAULT_SKIN_PROFILE,
@@ -472,7 +530,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       mergeDynamicIngredients,
       completeOnboarding,
       resetOnboarding,
-      activatePro,
+      syncProStatus,
       restorePurchases,
       incrementFreeScansUsed,
       saveToShelf,
@@ -495,7 +553,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       mergeDynamicIngredients,
       completeOnboarding,
       resetOnboarding,
-      activatePro,
+      syncProStatus,
       restorePurchases,
       incrementFreeScansUsed,
       saveToShelf,

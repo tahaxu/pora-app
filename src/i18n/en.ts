@@ -163,9 +163,17 @@ export const en = {
   'paywall.cta.switchTo': 'Switch to {plan}',
   'paywall.cta.startPlan': 'Start {plan} Plan',
   'paywall.billing.yearly':
-    '3-day free trial, then $54.99/year billed annually. Auto-renews unless canceled at least 24 hours before the end of the trial or current period in your store account settings.',
+    '3-day free trial, then {price}/year billed annually. Auto-renews unless canceled at least 24 hours before the end of the trial or current period in your store account settings.',
   'paywall.billing.standard':
     '{price}{unit}. Auto-renews unless canceled at least 24 hours before the end of the current period in your store account settings.',
+  'paywall.trialReminderTitle': 'PoreCheck Pro',
+  'paywall.trialReminderBody':
+    'Your 3-day free trial ends tomorrow. Manage or cancel anytime in App Store settings.',
+  'paywall.purchaseErrorTitle': 'Purchase Unavailable',
+  'paywall.purchaseErrorBody':
+    'We could not complete your purchase right now. Please check your connection and try again.',
+  'paywall.offeringsUnavailable':
+    'Subscription plans could not be loaded from the App Store. Please check your connection and try again.',
   'paywall.restore': 'Restore Purchases',
   'paywall.terms': 'Terms of Use (EULA)',
   'paywall.privacy': 'Privacy Policy',

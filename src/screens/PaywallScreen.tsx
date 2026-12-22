@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,12 +22,24 @@ import {
 } from '../context/AppContext';
 import { useI18n, type TranslationKey } from '../i18n';
 import type { RootStackParamList } from '../navigation/types';
+import {
+  getCurrentOfferingPackages,
+  isAnnualPackage,
+  isRevenueCatSupported,
+  packageToProPlan,
+  purchaseRevenueCatPackage,
+  type PurchasesPackage,
+} from '../services/purchasesService';
+import {
+  cancelTrialReminderNotifications,
+  scheduleAnnualTrialReminder,
+} from '../services/trialNotifications';
 import { COLORS, RADIUS, SERIF_FONT, SPACING } from '../theme/theme';
 import type { ProPlan } from '../types/inci';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Paywall'>;
 
-const PLAN_OPTIONS: {
+type PlanOption = {
   key: ProPlan;
   titleKey: TranslationKey;
   subtitleKey: TranslationKey;
@@ -33,7 +47,22 @@ const PLAN_OPTIONS: {
   unitKey: TranslationKey;
   weeklyEquivPrice?: string;
   badgeKey?: TranslationKey;
-}[] = [
+};
+
+type DisplayPlan = {
+  id: string;
+  planKey: ProPlan;
+  isAnnual: boolean;
+  titleKey: TranslationKey;
+  subtitleKey: TranslationKey;
+  price: string;
+  unitKey: TranslationKey;
+  weeklyEquivPrice?: string;
+  badgeKey?: TranslationKey;
+  rcPackage?: PurchasesPackage;
+};
+
+const PLAN_OPTIONS: PlanOption[] = [
   {
     key: 'yearly',
     titleKey: 'paywall.yearly.title',
@@ -60,20 +89,128 @@ const PLAN_OPTIONS: {
   },
 ];
 
+function formatWeeklyEquiv(
+  pkg: PurchasesPackage,
+  plan: ProPlan
+): string | undefined {
+  if (plan === 'weekly') return undefined;
+  if (pkg.product.pricePerWeekString) {
+    return pkg.product.pricePerWeekString;
+  }
+  const numeric = pkg.product.price;
+  if (
+    typeof numeric !== 'number' ||
+    !Number.isFinite(numeric) ||
+    numeric <= 0
+  ) {
+    return undefined;
+  }
+  const perWeek = plan === 'yearly' ? numeric / 52 : numeric / 4.33;
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: pkg.product.currencyCode || 'USD',
+    }).format(perWeek);
+  } catch {
+    return undefined;
+  }
+}
+
 export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
   const mode = route.params?.mode ?? 'onboarding';
   const limitSource = route.params?.limitSource ?? 'scan';
   const insets = useSafeAreaInsets();
-  const { proPlan, isPro, activatePro, completeOnboarding, restorePurchases } =
+  const { proPlan, isPro, syncProStatus, completeOnboarding, restorePurchases } =
     useApp();
   const { t } = useI18n();
 
+  const initialPlanRef = useRef<ProPlan>(proPlan);
+  const [rcPackages, setRcPackages] = useState<PurchasesPackage[]>([]);
+  const [selectedPackageId, setSelectedPackageId] = useState<string | null>(
+    null
+  );
   const [selectedPlan, setSelectedPlan] = useState<ProPlan>(proPlan);
+  const [isLoadingOfferings, setIsLoadingOfferings] = useState(false);
+  const [isPurchasing, setIsPurchasing] = useState(false);
+  const [isRestoring, setIsRestoring] = useState(false);
   const [infoModal, setInfoModal] = useState<{
     title: string;
     body: string;
   } | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!isRevenueCatSupported()) return;
+    setIsLoadingOfferings(true);
+    getCurrentOfferingPackages()
+      .then(({ packages }) => {
+        if (!active || packages.length === 0) return;
+        setRcPackages(packages);
+        const preferred =
+          packages.find((pkg) => isAnnualPackage(pkg)) ??
+          packages.find(
+            (pkg) => packageToProPlan(pkg) === initialPlanRef.current
+          ) ??
+          packages[0];
+        if (preferred) {
+          setSelectedPackageId(preferred.identifier);
+          setSelectedPlan(packageToProPlan(preferred));
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoadingOfferings(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const displayPlans = useMemo<DisplayPlan[]>(() => {
+    if (rcPackages.length > 0) {
+      return rcPackages.map((pkg) => {
+        const planKey = packageToProPlan(pkg);
+        const isAnnual = isAnnualPackage(pkg);
+        const meta =
+          PLAN_OPTIONS.find((item) => item.key === planKey) ?? PLAN_OPTIONS[0];
+        return {
+          id: pkg.identifier,
+          planKey,
+          isAnnual,
+          titleKey: isAnnual ? 'paywall.yearly.title' : meta.titleKey,
+          subtitleKey: isAnnual ? 'paywall.yearly.subtitle' : meta.subtitleKey,
+          price: pkg.product.priceString,
+          unitKey: isAnnual ? 'paywall.unit.year' : meta.unitKey,
+          weeklyEquivPrice: formatWeeklyEquiv(pkg, planKey),
+          badgeKey: isAnnual ? 'paywall.yearly.badge' : undefined,
+          rcPackage: pkg,
+        };
+      });
+    }
+    return PLAN_OPTIONS.map((item) => ({
+      id: item.key,
+      planKey: item.key,
+      isAnnual: item.key === 'yearly',
+      titleKey: item.titleKey,
+      subtitleKey: item.subtitleKey,
+      price: item.price,
+      unitKey: item.unitKey,
+      weeklyEquivPrice: item.weeklyEquivPrice,
+      badgeKey: item.badgeKey,
+    }));
+  }, [rcPackages]);
+
+  const selectedDisplay =
+    displayPlans.find((item) =>
+      selectedPackageId
+        ? item.id === selectedPackageId
+        : item.planKey === selectedPlan
+    ) ?? displayPlans[0];
+
+  const isAnnualSelected = selectedDisplay.isAnnual;
+  const selectedTitle = t(selectedDisplay.titleKey);
+  const selectedUnit = t(selectedDisplay.unitKey);
+  const busy = isPurchasing || isRestoring;
 
   const exitToMain = () => {
     if (mode === 'manage' || mode === 'limit') {
@@ -87,32 +224,108 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
     }
   };
 
-  const handleStartPlan = () => {
-    activatePro(selectedPlan);
-    exitToMain();
-  };
+  const handleStartPlan = async () => {
+    if (busy) return;
 
-  const handleRestore = () => {
-    const found = restorePurchases();
+    if (Platform.OS === 'ios') {
+      let targetPkg = selectedDisplay.rcPackage;
+      if (!targetPkg) {
+        setIsLoadingOfferings(true);
+        const { packages } = await getCurrentOfferingPackages();
+        setIsLoadingOfferings(false);
+        if (packages.length > 0) {
+          setRcPackages(packages);
+          targetPkg =
+            packages.find((pkg) => pkg.identifier === selectedDisplay.id) ??
+            packages.find(
+              (pkg) => packageToProPlan(pkg) === selectedDisplay.planKey
+            ) ??
+            packages.find((pkg) => isAnnualPackage(pkg)) ??
+            packages[0];
+          if (targetPkg) {
+            setSelectedPackageId(targetPkg.identifier);
+            setSelectedPlan(packageToProPlan(targetPkg));
+          }
+        }
+      }
+
+      if (!targetPkg) {
+        setInfoModal({
+          title: t('paywall.purchaseErrorTitle'),
+          body: t('paywall.offeringsUnavailable'),
+        });
+        return;
+      }
+
+      setIsPurchasing(true);
+      try {
+        const res = await purchaseRevenueCatPackage(targetPkg);
+        if (res.ok) {
+          if (res.isPro) {
+            syncProStatus(true, res.plan);
+            if (res.isAnnualTrial) {
+              await scheduleAnnualTrialReminder({
+                title: t('paywall.trialReminderTitle'),
+                body: t('paywall.trialReminderBody'),
+              });
+            } else {
+              await cancelTrialReminderNotifications();
+            }
+            exitToMain();
+          } else {
+            setInfoModal({
+              title: t('paywall.purchaseErrorTitle'),
+              body: t('paywall.purchaseErrorBody'),
+            });
+          }
+        } else if (res.cancelled) {
+          await cancelTrialReminderNotifications();
+        } else {
+          setInfoModal({
+            title: t('paywall.purchaseErrorTitle'),
+            body: t('paywall.purchaseErrorBody'),
+          });
+        }
+      } finally {
+        setIsPurchasing(false);
+      }
+      return;
+    }
+
     setInfoModal({
-      title: t('paywall.restoreTitle'),
-      body: found ? t('paywall.restoreActive') : t('paywall.restoreNone'),
+      title: t('paywall.purchaseErrorTitle'),
+      body: t('paywall.offeringsUnavailable'),
     });
   };
 
-  const selectedObj =
-    PLAN_OPTIONS.find((item) => item.key === selectedPlan) ?? PLAN_OPTIONS[0];
-  const selectedTitle = t(selectedObj.titleKey);
-  const selectedUnit = t(selectedObj.unitKey);
+  const handleRestore = async () => {
+    if (busy) return;
+    setIsRestoring(true);
+    try {
+      const res = await restorePurchases();
+      if (!res.ok) {
+        setInfoModal({
+          title: t('paywall.restoreTitle'),
+          body: t('paywall.purchaseErrorBody'),
+        });
+        return;
+      }
+      setInfoModal({
+        title: t('paywall.restoreTitle'),
+        body: res.isPro ? t('paywall.restoreActive') : t('paywall.restoreNone'),
+      });
+    } finally {
+      setIsRestoring(false);
+    }
+  };
 
-  const ctaLabel =
-    selectedPlan === 'yearly'
-      ? mode === 'manage' && isPro && proPlan === 'yearly'
-        ? t('paywall.cta.keepYearly')
-        : t('paywall.cta.tryFree')
-      : mode === 'manage' && isPro
-        ? t('paywall.cta.switchTo', { plan: selectedTitle })
-        : t('paywall.cta.startPlan', { plan: selectedTitle });
+  const ctaLabel = isAnnualSelected
+    ? mode === 'manage' && isPro && proPlan === 'yearly'
+      ? t('paywall.cta.keepYearly')
+      : t('paywall.cta.tryFree')
+    : mode === 'manage' && isPro
+      ? t('paywall.cta.switchTo', { plan: selectedTitle })
+      : t('paywall.cta.startPlan', { plan: selectedTitle });
 
   return (
     <View style={styles.container}>
@@ -163,7 +376,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
 
           {/* Trial Timeline (Yearly) or Pro Benefits (Monthly / Weekly) */}
           <View style={styles.timelineCard}>
-            {selectedPlan === 'yearly' ? (
+            {isAnnualSelected ? (
               <>
                 <View style={styles.timelineRow}>
                   <View style={[styles.timelineIcon, styles.timelineIconActive]}>
@@ -201,7 +414,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
                   <Text style={styles.timelineText}>
                     {t('paywall.timeline3', {
                       plan: selectedTitle,
-                      price: selectedObj.price,
+                      price: selectedDisplay.price,
                       unit: ` ${selectedUnit.trim()}`,
                     })}
                   </Text>
@@ -254,13 +467,25 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
 
         {/* Plan Selector */}
         <View style={styles.plansWrap}>
-          {PLAN_OPTIONS.map((plan) => {
-            const active = selectedPlan === plan.key;
+          {isLoadingOfferings && rcPackages.length === 0 && (
+            <ActivityIndicator
+              size="small"
+              color={COLORS.emerald}
+              style={{ marginBottom: 4 }}
+            />
+          )}
+
+          {displayPlans.map((plan) => {
+            const active = selectedDisplay.id === plan.id;
             return (
               <TouchableOpacity
-                key={plan.key}
+                key={plan.id}
                 activeOpacity={0.86}
-                onPress={() => setSelectedPlan(plan.key)}
+                disabled={busy}
+                onPress={() => {
+                  setSelectedPackageId(plan.id);
+                  setSelectedPlan(plan.planKey);
+                }}
                 style={[styles.planCard, active && styles.planCardActive]}
               >
                 {plan.badgeKey && (
@@ -310,23 +535,32 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
       >
         <TouchableOpacity
           activeOpacity={0.88}
-          onPress={handleStartPlan}
-          style={styles.ctaBtn}
+          disabled={busy}
+          onPress={() => void handleStartPlan()}
+          style={[styles.ctaBtn, busy && { opacity: 0.72 }]}
         >
-          <Text style={styles.ctaText}>{ctaLabel}</Text>
+          {busy ? (
+            <ActivityIndicator size="small" color={COLORS.textOnDark} />
+          ) : (
+            <Text style={styles.ctaText}>{ctaLabel}</Text>
+          )}
         </TouchableOpacity>
 
         <Text style={styles.billingCaption}>
-          {selectedPlan === 'yearly'
-            ? t('paywall.billing.yearly')
+          {isAnnualSelected
+            ? t('paywall.billing.yearly', { price: selectedDisplay.price })
             : t('paywall.billing.standard', {
-                price: selectedObj.price,
+                price: selectedDisplay.price,
                 unit: ` ${selectedUnit.trim()}`,
               })}
         </Text>
 
         <View style={styles.linksRow}>
-          <TouchableOpacity onPress={handleRestore} hitSlop={8}>
+          <TouchableOpacity
+            disabled={busy}
+            onPress={() => void handleRestore()}
+            hitSlop={8}
+          >
             <Text style={styles.linkText}>{t('paywall.restore')}</Text>
           </TouchableOpacity>
           <Text style={styles.linkDot}>•</Text>

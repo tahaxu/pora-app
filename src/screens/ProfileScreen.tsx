@@ -61,6 +61,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
   const [rateModalVisible, setRateModalVisible] = useState(false);
   const [rating, setRating] = useState(5);
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
+  const [isRestoring, setIsRestoring] = useState(false);
 
   const localizedPlan =
     proPlan === 'yearly'
@@ -80,12 +81,27 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
         searchLimit: FREE_SEARCH_LIMIT,
       });
 
-  const handleRestore = () => {
-    const found = restorePurchases();
-    setInfoModal({
-      title: t('profile.restoreTitle'),
-      body: found ? t('profile.restoreActive') : t('profile.restoreNone'),
-    });
+  const handleRestore = async () => {
+    if (isRestoring) return;
+    setIsRestoring(true);
+    try {
+      const res = await restorePurchases();
+      if (!res.ok) {
+        setInfoModal({
+          title: t('profile.restoreTitle'),
+          body: t('paywall.purchaseErrorBody'),
+        });
+        return;
+      }
+      setInfoModal({
+        title: t('profile.restoreTitle'),
+        body: res.isPro
+          ? t('profile.restoreActive')
+          : t('profile.restoreNone'),
+      });
+    } finally {
+      setIsRestoring(false);
+    }
   };
 
   const handleReplayOnboarding = () => {
@@ -225,7 +241,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           <SettingsRow
             icon="refresh-outline"
             label={t('profile.restore')}
-            onPress={handleRestore}
+            onPress={() => void handleRestore()}
           />
           <View style={styles.rowDivider} />
           <SettingsRow
