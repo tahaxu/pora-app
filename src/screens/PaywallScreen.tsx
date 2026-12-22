@@ -161,45 +161,94 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
 
           <Text style={styles.headline}>{t('paywall.headline')}</Text>
 
-          {/* Trial Timeline */}
+          {/* Trial Timeline (Yearly) or Pro Benefits (Monthly / Weekly) */}
           <View style={styles.timelineCard}>
-            <View style={styles.timelineRow}>
-              <View style={[styles.timelineIcon, styles.timelineIconActive]}>
-                <Ionicons name="checkmark" size={13} color={COLORS.textOnDark} />
-              </View>
-              <Text style={styles.timelineTextBold}>
-                {t('paywall.timeline1')}
-              </Text>
-              <Text style={styles.timelinePrice}>$0.00</Text>
-            </View>
+            {selectedPlan === 'yearly' ? (
+              <>
+                <View style={styles.timelineRow}>
+                  <View style={[styles.timelineIcon, styles.timelineIconActive]}>
+                    <Ionicons
+                      name="checkmark"
+                      size={13}
+                      color={COLORS.textOnDark}
+                    />
+                  </View>
+                  <Text style={styles.timelineTextBold}>
+                    {t('paywall.timeline1')}
+                  </Text>
+                  <Text style={styles.timelinePrice}>$0.00</Text>
+                </View>
 
-            <View style={styles.timelineRow}>
-              <View style={styles.timelineIcon}>
-                <Ionicons
-                  name="notifications-outline"
-                  size={13}
-                  color={COLORS.emeraldGlow}
-                />
-              </View>
-              <Text style={styles.timelineText}>{t('paywall.timeline2')}</Text>
-            </View>
+                <View style={styles.timelineRow}>
+                  <View style={styles.timelineIcon}>
+                    <Ionicons
+                      name="notifications-outline"
+                      size={13}
+                      color={COLORS.emeraldGlow}
+                    />
+                  </View>
+                  <Text style={styles.timelineText}>{t('paywall.timeline2')}</Text>
+                </View>
 
-            <View style={styles.timelineRow}>
-              <View style={styles.timelineIcon}>
-                <Ionicons
-                  name="star-outline"
-                  size={13}
-                  color={COLORS.textOnDarkMuted}
-                />
-              </View>
-              <Text style={styles.timelineText}>
-                {t('paywall.timeline3', {
-                  plan: selectedTitle,
-                  price: selectedObj.price,
-                  unit: selectedUnit,
-                })}
-              </Text>
-            </View>
+                <View style={styles.timelineRow}>
+                  <View style={styles.timelineIcon}>
+                    <Ionicons
+                      name="star-outline"
+                      size={13}
+                      color={COLORS.textOnDarkMuted}
+                    />
+                  </View>
+                  <Text style={styles.timelineText}>
+                    {t('paywall.timeline3', {
+                      plan: selectedTitle,
+                      price: selectedObj.price,
+                      unit: ` ${selectedUnit.trim()}`,
+                    })}
+                  </Text>
+                </View>
+              </>
+            ) : (
+              <>
+                <View style={styles.timelineRow}>
+                  <View style={[styles.timelineIcon, styles.timelineIconActive]}>
+                    <Ionicons
+                      name="checkmark"
+                      size={13}
+                      color={COLORS.textOnDark}
+                    />
+                  </View>
+                  <Text style={styles.timelineTextBold}>
+                    {t('welcome.feature1')}
+                  </Text>
+                </View>
+
+                <View style={styles.timelineRow}>
+                  <View style={[styles.timelineIcon, styles.timelineIconActive]}>
+                    <Ionicons
+                      name="checkmark"
+                      size={13}
+                      color={COLORS.textOnDark}
+                    />
+                  </View>
+                  <Text style={styles.timelineTextBold}>
+                    {t('welcome.feature2')}
+                  </Text>
+                </View>
+
+                <View style={styles.timelineRow}>
+                  <View style={[styles.timelineIcon, styles.timelineIconActive]}>
+                    <Ionicons
+                      name="checkmark"
+                      size={13}
+                      color={COLORS.textOnDark}
+                    />
+                  </View>
+                  <Text style={styles.timelineTextBold}>
+                    {t('welcome.feature3')}
+                  </Text>
+                </View>
+              </>
+            )}
           </View>
         </View>
 
@@ -235,7 +284,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
 
                 <View style={styles.planRight}>
                   <Text style={styles.planPrice}>
-                    {plan.price}
+                    {plan.price}{' '}
                     <Text style={styles.planUnit}>{t(plan.unitKey)}</Text>
                   </Text>
                   <Text style={styles.planEquiv}>
@@ -272,7 +321,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
             ? t('paywall.billing.yearly')
             : t('paywall.billing.standard', {
                 price: selectedObj.price,
-                unit: selectedUnit,
+                unit: ` ${selectedUnit.trim()}`,
               })}
         </Text>
 

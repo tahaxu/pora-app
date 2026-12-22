@@ -15,7 +15,7 @@ export interface ResultScreenParams {
 }
 
 export type MainTabParamList = {
-  Scan: undefined;
+  Scan: { resetAt?: number } | undefined;
   Search: { initialQuery?: string } | undefined;
   Shelf: undefined;
   Profile: undefined;

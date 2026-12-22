@@ -9,9 +9,22 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.tahaxu.porecheck",
+      "bundleIdentifier": "com.porecheck.app",
       "config": {
         "usesNonExemptEncryption": false
+      },
+      "privacyManifests": {
+        "NSPrivacyTracking": false,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [],
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "CA92.1"
+            ]
+          }
+        ]
       },
       "infoPlist": {
         "NSCameraUsageDescription": "PoreCheck, cilt bakım ürünlerinizin içerik listesini taramak ve analiz etmek için kameranıza erişim izni ister.",

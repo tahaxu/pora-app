@@ -539,7 +539,12 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         {/* Bottom Actions */}
         <TouchableOpacity
           activeOpacity={0.88}
-          onPress={() => navigation.navigate('MainTabs', { screen: 'Scan' })}
+          onPress={() =>
+            navigation.navigate('MainTabs', {
+              screen: 'Scan',
+              params: { resetAt: Date.now() },
+            })
+          }
           style={styles.scanAgainBtn}
         >
           <Ionicons name="scan-outline" size={18} color={COLORS.textOnDark} />

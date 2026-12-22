@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import * as StoreReview from 'expo-store-review';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
@@ -106,6 +108,21 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
       title: t('profile.clearDataDoneTitle'),
       body: t('profile.clearDataDoneBody'),
     });
+  };
+
+  const handleRateApp = async () => {
+    if (Platform.OS !== 'web') {
+      try {
+        if (await StoreReview.isAvailableAsync()) {
+          await StoreReview.requestReview();
+          return;
+        }
+      } catch {
+        // Fall back to the in-app rating modal when native review fails.
+      }
+    }
+    setRatingSubmitted(false);
+    setRateModalVisible(true);
   };
 
   return (
@@ -214,10 +231,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           <SettingsRow
             icon="star-outline"
             label={t('profile.rate')}
-            onPress={() => {
-              setRatingSubmitted(false);
-              setRateModalVisible(true);
-            }}
+            onPress={() => void handleRateApp()}
           />
           <View style={styles.rowDivider} />
           <SettingsRow

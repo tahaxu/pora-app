@@ -19,7 +19,10 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { FREE_SEARCH_LIMIT, useApp } from '../context/AppContext';
 import { INGREDIENT_DATABASE } from '../data/ingredients';
 import { irritationLabel, useI18n } from '../i18n';
-import { useLocalizedIngredient } from '../i18n/ingredientTranslation';
+import {
+  primeIngredientTranslationCache,
+  useLocalizedIngredient,
+} from '../i18n/ingredientTranslation';
 import type { MainTabParamList, RootStackParamList } from '../navigation/types';
 import { searchIngredientWithGemini } from '../services/geminiService';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
@@ -44,10 +47,17 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
     isSearchUnlocked,
     recordIngredientSearch,
   } = useApp();
-  const { t, languageName } = useI18n();
+  const { t, language, languageName } = useI18n();
 
   const [query, setQuery] = useState(route.params?.initialQuery ?? '');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const initialQuery = route.params?.initialQuery;
+  useEffect(() => {
+    if (initialQuery && initialQuery.trim()) {
+      setQuery(initialQuery);
+    }
+  }, [initialQuery]);
 
   const [isSearchingAi, setIsSearchingAi] = useState(false);
   const [aiResolvedForQuery, setAiResolvedForQuery] = useState<{
@@ -200,6 +210,9 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
           return;
         }
 
+        if (language !== 'en') {
+          primeIngredientTranslationCache([res.record], language);
+        }
         mergeDynamicIngredients([res.record]);
         recordIngredientSearch(res.record.id);
         setAiResolvedForQuery({ queryKey: key, record: res.record });
@@ -216,7 +229,14 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
         }
       }
     },
-    [geminiApiKey, languageName, mergeDynamicIngredients, recordIngredientSearch, t]
+    [
+      geminiApiKey,
+      language,
+      languageName,
+      mergeDynamicIngredients,
+      recordIngredientSearch,
+      t,
+    ]
   );
 
   // Clear stale AI states when query changes.

@@ -26,7 +26,7 @@ export function isCosmeticLabelNoise(token: string): boolean {
   ) {
     return true;
   }
-  if (/^(?:may\s+contain|peut\s+contenir|içerebilir|icerebilir)\s*:?$/i.test(trimmed)) {
+  if (/^(?:may\s+contain|peut\s+contenir|[iİIı][çcÇC]ereb[iİIı]l[iİIı]r)\s*:?$/i.test(trimmed)) {
     return true;
   }
   if (/^\+\/-$/.test(trimmed)) return true;
@@ -60,7 +60,7 @@ export function parseIngredientList(rawText: string): string[] {
   let stripped = rawText
     .trim()
     .replace(
-      /^(?:active\s+|inactive\s+)?(?:ingredients|içindekiler|icindekiler|ingrédients|ingredientes|ingredienti|zutaten|inci(?:\s+list)?)\s*[:：\-]?\s*/i,
+      /^(?:active\s+|inactive\s+)?(?:ingredients|[iİIı][çcÇC][iİIı]ndek[iİIı]ler|ingr[eéEÉ]dients|ingredientes|ingredienti|zutaten|inci(?:\s+list)?)\s*[:：\-]?\s*/i,
       ''
     );
 
@@ -81,7 +81,7 @@ export function parseIngredientList(rawText: string): string[] {
       .replace(/[*†‡]+/g, '')
       .replace(/^\[\s*\+\/-\s*/i, '')
       .replace(/^\+\/-\s*/i, '')
-      .replace(/^(?:may\s+contain|peut\s+contenir|içerebilir|icerebilir)\s*:\s*/i, '')
+      .replace(/^(?:may\s+contain|peut\s+contenir|[iİIı][çcÇC]ereb[iİIı]l[iİIı]r)\s*:\s*/i, '')
       .replace(/^[\[\s]+|[\]\s]+$/g, '')
       .replace(/[.:;]+$/, '')
       .replace(/\s+/g, ' ')

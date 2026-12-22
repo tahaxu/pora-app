@@ -5,13 +5,34 @@ import { lookupIngredient, parseIngredientList } from '../utils/analyzer';
 import {
   extractIngredientsFromImageWithGemini,
   validateAndEnrichIngredientsWithGemini,
+  type GeminiCallError,
 } from './geminiService';
+
+export type ExtractErrorCode =
+  | 'no_ingredients'
+  | 'ai_not_configured'
+  | 'ai_auth'
+  | 'network'
+  | 'ai_unavailable';
+
+export type ExtractStageCode = 'ai_vision' | 'backup_ocr' | 'local_ocr';
+
+export type PrepareErrorCode =
+  | 'empty'
+  | 'invalid_tokens'
+  | 'invalid_names'
+  | 'no_valid_after_noise'
+  | 'ai_not_configured'
+  | 'ai_auth'
+  | 'network'
+  | 'ai_unavailable';
 
 export interface ExtractIngredientsOutcome {
   ok: boolean;
   ingredientsText: string;
   engine: 'gemini' | 'mlkit_vision' | 'cloud_ocr' | 'none';
   error?: string;
+  errorCode?: ExtractErrorCode;
 }
 
 export interface PrepareIngredientsOutcome {
@@ -21,13 +42,14 @@ export interface PrepareIngredientsOutcome {
   ignoredNoise?: string[];
   invalidNames?: string[];
   error?: string;
+  errorCode?: PrepareErrorCode;
 }
 
 const STRICT_HEADER_REGEX =
-  /(?:^|[\n\r.:;\s])(ingredients|içindekiler|icindekiler|ingrédients|ingredientes|ingredienti|zutaten|composición|composicion|inci(?:\s+list)?)\s*[:：\-]?\s*/i;
+  /(?:^|[\n\r.:;\s])(ingredients|[iİIı][çcÇC][iİIı]ndek[iİIı]ler|ingr[eéEÉ]dients|ingredientes|ingredienti|zutaten|composición|composicion|inci(?:\s+list)?)\s*[:：\-]?\s*/i;
 
 const STOP_MARKER_REGEX =
-  /\b(made in|dist\.?\s*by|distributed by|manufactured (?:in|by|for)|directions|how to use|usage|kullanım|kullanim|uyarı|uyari|warnings?|caution|batch|lot\s*(?:no)?|exp\.?|www\.|https?:\/\/)\b/i;
+  /\b(made in|dist\.?\s*by|distributed by|manufactured (?:in|by|for)|directions|how to use|usage|kullan[iİIı]m|uyar[iİIı]|warnings?|caution|batch|lot\s*(?:no)?|exp\.?|www\.|https?:\/\/)\b/i;
 
 const INCI_FALLBACK_KEYWORDS = [
   'aqua',
@@ -192,8 +214,9 @@ export async function extractIngredientsFromPhoto(params: {
   mimeType?: string;
   geminiApiKey?: string;
   onProgress?: (stage: string) => void;
+  onStage?: (stage: ExtractStageCode) => void;
 }): Promise<ExtractIngredientsOutcome> {
-  const { uri, base64, mimeType, geminiApiKey, onProgress } = params;
+  const { uri, base64, mimeType, geminiApiKey, onProgress, onStage } = params;
 
   let rawBase64 = base64 && base64.trim() ? base64.trim() : undefined;
   let resolvedMime = mimeType || 'image/jpeg';
@@ -204,7 +227,10 @@ export async function extractIngredientsFromPhoto(params: {
     resolvedMime = read.mimeType;
   }
 
+  let aiFailureKind: GeminiCallError['kind'] | undefined;
+
   if (geminiApiKey?.trim() && rawBase64) {
+    onStage?.('ai_vision');
     onProgress?.('Reading ingredients with AI Vision...');
     const ai = await extractIngredientsFromImageWithGemini(
       rawBase64,
@@ -227,13 +253,17 @@ export async function extractIngredientsFromPhoto(params: {
         ingredientsText: '',
         engine: 'gemini',
         error: ai.error,
+        errorCode: 'no_ingredients',
       };
     }
 
+    aiFailureKind = ai.errorKind;
     // Fall through to local/cloud OCR only if Gemini itself had a network/key error.
+    onStage?.('backup_ocr');
     onProgress?.('Switching to backup OCR...');
   }
 
+  onStage?.('local_ocr');
   onProgress?.('Reading text from photo...');
   let rawOcr = await tryNativeOcr(uri);
   let engine: ExtractIngredientsOutcome['engine'] = rawOcr
@@ -246,12 +276,22 @@ export async function extractIngredientsFromPhoto(params: {
   }
 
   if (!rawOcr) {
+    const errorCode: ExtractErrorCode = !geminiApiKey?.trim()
+      ? 'ai_not_configured'
+      : aiFailureKind === 'auth'
+        ? 'ai_auth'
+        : aiFailureKind === 'network'
+          ? 'network'
+          : aiFailureKind === 'unavailable'
+            ? 'ai_unavailable'
+            : 'no_ingredients';
     return {
       ok: false,
       ingredientsText: '',
       engine: 'none',
       error:
         'No ingredients list found in this image. Please capture or select a clear photo of the INGREDIENTS / İÇİNDEKİLER section.',
+      errorCode,
     };
   }
 
@@ -263,6 +303,7 @@ export async function extractIngredientsFromPhoto(params: {
       engine,
       error:
         'No ingredients list found in this image. Make sure the INGREDIENTS / İÇİNDEKİLER label is sharp and well-lit.',
+      errorCode: 'no_ingredients',
     };
   }
 
@@ -292,8 +333,16 @@ export async function prepareIngredientsForAnalysis(params: {
   geminiApiKey?: string;
   languageName?: string;
   onProgress?: (stage: string) => void;
+  onStage?: (stage: 'ai_enrich', count: number) => void;
 }): Promise<PrepareIngredientsOutcome> {
-  const { rawText, existingDynamicRecords, geminiApiKey, languageName, onProgress } = params;
+  const {
+    rawText,
+    existingDynamicRecords,
+    geminiApiKey,
+    languageName,
+    onProgress,
+    onStage,
+  } = params;
   const parsedNames = parseIngredientList(rawText);
 
   if (parsedNames.length === 0) {
@@ -301,6 +350,7 @@ export async function prepareIngredientsForAnalysis(params: {
       ok: false,
       newRecords: [],
       error: 'Please scan or enter at least one ingredient before analyzing.',
+      errorCode: 'empty',
     };
   }
 
@@ -311,6 +361,7 @@ export async function prepareIngredientsForAnalysis(params: {
       ok: false,
       newRecords: [],
       error: 'Please enter real skincare or cosmetic ingredients.',
+      errorCode: 'invalid_tokens',
     };
   }
 
@@ -332,9 +383,11 @@ export async function prepareIngredientsForAnalysis(params: {
       newRecords: [],
       error:
         'AI ingredient analysis requires EXPO_PUBLIC_GEMINI_API_KEY to be configured for this build.',
+      errorCode: 'ai_not_configured',
     };
   }
 
+  onStage?.('ai_enrich', unknowns.length);
   onProgress?.(`Analyzing ${unknowns.length} ingredient(s) with AI...`);
   const validation = await validateAndEnrichIngredientsWithGemini(
     unknowns,
@@ -343,12 +396,19 @@ export async function prepareIngredientsForAnalysis(params: {
   );
 
   if (!validation.ok) {
+    const errorCode: PrepareErrorCode =
+      validation.errorKind === 'auth'
+        ? 'ai_auth'
+        : validation.errorKind === 'network'
+          ? 'network'
+          : 'ai_unavailable';
     return {
       ok: false,
       newRecords: [],
       error:
         validation.error ||
         'Could not analyze ingredients online. Please check your internet connection and try again.',
+      errorCode,
     };
   }
 
@@ -358,6 +418,7 @@ export async function prepareIngredientsForAnalysis(params: {
       newRecords: [],
       invalidNames: validation.invalidNames,
       error: `Unrecognized or non-cosmetic ingredient(s): ${validation.invalidNames.join(', ')}. Please enter real skincare or cosmetic ingredients.`,
+      errorCode: 'invalid_names',
     };
   }
 
@@ -374,6 +435,7 @@ export async function prepareIngredientsForAnalysis(params: {
       newRecords: [],
       error:
         'No real skincare or cosmetic ingredients were found. Please enter or scan a valid ingredient list.',
+      errorCode: 'no_valid_after_noise',
     };
   }
 

@@ -59,6 +59,7 @@ export async function callGeminiJson<T>(params: {
   }
 
   let lastMessage = 'Gemini service is temporarily unavailable.';
+  let sawNetworkError = false;
 
   for (const model of GEMINI_MODELS) {
     const controller = new AbortController();
@@ -81,6 +82,8 @@ export async function callGeminiJson<T>(params: {
           },
         }),
       });
+
+      sawNetworkError = false;
 
       if (res.status === 401 || res.status === 403) {
         return {
@@ -125,6 +128,7 @@ export async function callGeminiJson<T>(params: {
 
       lastMessage = 'Could not parse AI response as JSON.';
     } catch {
+      sawNetworkError = true;
       lastMessage = 'Network error or timeout while reaching Gemini.';
     } finally {
       clearTimeout(timer);
@@ -134,7 +138,7 @@ export async function callGeminiJson<T>(params: {
   return {
     ok: false,
     error: {
-      kind: 'unavailable',
+      kind: sawNetworkError ? 'network' : 'unavailable',
       message: lastMessage,
     },
   };
@@ -145,6 +149,7 @@ export interface GeminiOcrExtractionResult {
   hasIngredients: boolean;
   ingredients: string[];
   error?: string;
+  errorKind?: GeminiCallError['kind'];
 }
 
 export async function extractIngredientsFromImageWithGemini(
@@ -181,6 +186,7 @@ export async function extractIngredientsFromImageWithGemini(
       hasIngredients: false,
       ingredients: [],
       error: result.error.message,
+      errorKind: result.error.kind,
     };
   }
 

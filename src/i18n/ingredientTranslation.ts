@@ -104,6 +104,34 @@ function sanitize(
   };
 }
 
+/** Seeds the per-language cache with records already returned in the target language. */
+export function primeIngredientTranslationCache(
+  records: IngredientRecord[],
+  language: LanguageCode
+): void {
+  if (language === 'en' || records.length === 0) return;
+  const cache = (memoryCache[language] ??= {});
+  let changed = false;
+  for (const r of records) {
+    const key = fingerprint(r);
+    if (!cache[key]) {
+      cache[key] = {
+        category: r.category,
+        quickVerdict: r.quickVerdict,
+        whyItAffectsYou: r.whyItAffectsYou,
+        bestFor: r.bestFor,
+        watchOutIf: r.watchOutIf,
+        keyBenefits: r.keyBenefits,
+      };
+      changed = true;
+    }
+  }
+  if (changed) {
+    persist(language);
+    notify();
+  }
+}
+
 export async function translateIngredientRecords(
   records: IngredientRecord[],
   language: LanguageCode,
@@ -139,7 +167,7 @@ export async function translateIngredientRecords(
       }));
 
       const prompt =
-        `You are a professional dermatology/cosmetics translator. Translate the text fields of these skincare ingredient records from English into ${targetName}. ` +
+        `You are a professional dermatology/cosmetics translator. Translate the text fields of these skincare ingredient records into ${targetName}. ` +
         'Rules: (1) Return STRICT JSON: {"items":[{"id":"...","category":"...","quickVerdict":"...","whyItAffectsYou":"...","bestFor":["..."],"watchOutIf":["..."],"keyBenefits":["..."]}]}. ' +
         '(2) Keep every "id" exactly as given and keep each array the SAME length and order. ' +
         '(3) Do NOT translate INCI ingredient names, chemical names, brand names, numbers, percentages or abbreviations (e.g. AHA, BHA, pH, SPF, UV). ' +
@@ -217,6 +245,13 @@ export function useLocalizedIngredients(
 
   useEffect(() => {
     if (language === 'en' || valid.length === 0 || !geminiApiKey) {
+      setTranslating(false);
+      return;
+    }
+    const allCached =
+      hydratedLanguages.has(language) &&
+      valid.every((r) => Boolean(memoryCache[language]?.[fingerprint(r)]));
+    if (allCached) {
       setTranslating(false);
       return;
     }

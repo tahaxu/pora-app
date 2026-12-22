@@ -5,6 +5,7 @@ import {
   Easing,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -23,6 +24,7 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { FREE_SCAN_LIMIT, useApp } from '../context/AppContext';
 import { useI18n } from '../i18n';
+import { primeIngredientTranslationCache } from '../i18n/ingredientTranslation';
 import type { MainTabParamList, RootStackParamList } from '../navigation/types';
 import {
   inferCategory,
@@ -43,7 +45,7 @@ type Props = CompositeScreenProps<
 
 type InputMode = 'scan' | 'paste';
 
-export const ScanScreen: React.FC<Props> = ({ navigation }) => {
+export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
   const isFocused = useIsFocused();
   const {
     saveToShelf,
@@ -55,7 +57,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     canScan,
     incrementFreeScansUsed,
   } = useApp();
-  const { t, languageName } = useI18n();
+  const { t, language, languageName } = useI18n();
 
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
@@ -137,8 +139,22 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     [rawIngredients]
   );
 
+  const resetAt = route.params?.resetAt;
+  useEffect(() => {
+    if (!resetAt) return;
+    setCapturedPhotoUri(null);
+    setBrandName('');
+    setProductName('');
+    setRawIngredients('');
+    setErrorMessage(null);
+    setCameraError(null);
+    setMode('scan');
+    setIsScanning(false);
+    setScanStage('');
+  }, [resetAt]);
+
   const openLimitPaywall = () => {
-    navigation.navigate('Paywall', { mode: 'limit' });
+    navigation.navigate('Paywall', { mode: 'limit', limitSource: 'scan' });
   };
 
   const runIngredientExtraction = async (input: {
@@ -160,12 +176,22 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
         base64: input.base64 ?? undefined,
         mimeType: input.mimeType ?? undefined,
         geminiApiKey,
-        onProgress: (stage) => setScanStage(stage),
+        onStage: () => setScanStage(t('scan.promptReading')),
       });
 
       if (!outcome.ok) {
         setRawIngredients('');
-        setErrorMessage(outcome.error || t('scan.errorNoIngredients'));
+        const msg =
+          outcome.errorCode === 'ai_not_configured'
+            ? t('errors.aiNotConfigured')
+            : outcome.errorCode === 'ai_auth'
+              ? t('errors.aiAuth')
+              : outcome.errorCode === 'network'
+                ? t('errors.network')
+                : outcome.errorCode === 'ai_unavailable'
+                  ? t('errors.aiUnavailable')
+                  : t('scan.errorNoIngredients');
+        setErrorMessage(msg);
         return;
       }
 
@@ -182,6 +208,15 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
   const handleRequestCamera = async () => {
     if (!canScan) {
       openLimitPaywall();
+      return;
+    }
+    if (
+      permission &&
+      !permission.granted &&
+      !permission.canAskAgain &&
+      Platform.OS !== 'web'
+    ) {
+      Linking.openSettings().catch(() => undefined);
       return;
     }
     setCameraError(null);
@@ -282,22 +317,38 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
         existingDynamicRecords: dynamicIngredients,
         geminiApiKey,
         languageName,
-        onProgress: (stage) => setAnalyzeStage(stage),
+        onStage: () => setAnalyzeStage(t('scan.ctaVerifying')),
       });
 
       if (!prep.ok) {
-        setErrorMessage(
-          prep.invalidNames && prep.invalidNames.length > 0
-            ? t('scan.errorUnrecognized', {
-                names: prep.invalidNames.join(', '),
-              })
-            : prep.error || t('scan.errorInvalidList')
-        );
+        const msg =
+          prep.errorCode === 'empty'
+            ? t('scan.errorEmptyList')
+            : prep.errorCode === 'invalid_names'
+              ? t('scan.errorUnrecognized', {
+                  names: (prep.invalidNames ?? []).join(', '),
+                })
+              : prep.errorCode === 'invalid_tokens' ||
+                  prep.errorCode === 'no_valid_after_noise'
+                ? t('scan.errorInvalidList')
+                : prep.errorCode === 'ai_not_configured'
+                  ? t('errors.aiNotConfigured')
+                  : prep.errorCode === 'ai_auth'
+                    ? t('errors.aiAuth')
+                    : prep.errorCode === 'network'
+                      ? t('errors.network')
+                      : prep.errorCode === 'ai_unavailable'
+                        ? t('errors.aiUnavailable')
+                        : t('scan.errorAnalysisFailed');
+        setErrorMessage(msg);
         return;
       }
 
       if (prep.newRecords.length > 0) {
         mergeDynamicIngredients(prep.newRecords);
+        if (language !== 'en') {
+          primeIngredientTranslationCache(prep.newRecords, language);
+        }
       }
 
       const trimmedBrand = brandName.trim();

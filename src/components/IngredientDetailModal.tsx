@@ -288,7 +288,7 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                 style={styles.doneBtn}
                 onPress={onClose}
               >
-                <Text style={styles.doneBtnText}>Done</Text>
+                <Text style={styles.doneBtnText}>{t('common.done')}</Text>
               </TouchableOpacity>
             </>
           )}
