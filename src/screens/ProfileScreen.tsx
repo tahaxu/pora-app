@@ -179,8 +179,8 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             label="AI Vision Scanner"
             subtitle={
               geminiApiKey
-                ? 'Gemini AI Vision + Web Search active'
-                : 'On-device OCR + Open Beauty Facts'
+                ? 'Gemini OCR & strict INCI check active'
+                : 'Add Gemini API key for OCR & validation'
             }
             onPress={handleOpenAiModal}
           />
@@ -248,14 +248,14 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           <Pressable style={styles.modalCard} onPress={() => undefined}>
             <Text style={styles.modalTitle}>AI Vision Scanner</Text>
             <Text style={styles.modalBody}>
-              By default, PoreCheck uses instant on-device OCR (ML Kit / Vision)
-              plus Open Beauty Facts to read ingredients and identify products
-              by brand or ingredient fingerprint.
+              PoreCheck uses Google Gemini Vision to read INGREDIENTS labels
+              accurately, reject non-INCI photos or invalid/fake ingredient
+              names, and clinically score every real ingredient (zero Unlisted
+              items).
             </Text>
             <Text style={styles.modalBody}>
-              Optionally add a free Google Gemini API key to recognize unmarked
-              bottle designs using AI Vision + Google Search. Stored strictly on
-              your device.
+              Your key is saved strictly on your device (or provided at build
+              time via EXPO_PUBLIC_GEMINI_API_KEY).
             </Text>
 
             <TextInput

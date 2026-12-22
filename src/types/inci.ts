@@ -76,12 +76,7 @@ export interface SampleProduct {
 
 export type ProPlan = 'yearly' | 'monthly' | 'weekly';
 
-export type ScanMatchSource =
-  | 'ai_vision'
-  | 'barcode'
-  | 'brand_search'
-  | 'ingredient_search'
-  | 'manual';
+export type ScanMatchSource = 'user_photo_lookup' | 'manual';
 
 export interface ShelfProduct {
   id: string;

@@ -21,19 +21,10 @@ import {
   SKIN_CONCERN_LABELS,
   SKIN_TYPE_LABELS,
   type AnalyzedIngredient,
-  type ScanMatchSource,
 } from '../types/inci';
 import { analyzeIngredients } from '../utils/analyzer';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Result'>;
-
-const MATCH_BADGE_LABELS: Record<ScanMatchSource, string> = {
-  ai_vision: 'Identified by AI Vision',
-  barcode: 'Barcode match',
-  brand_search: 'Official product photo',
-  ingredient_search: 'Matched via ingredients',
-  manual: 'Manual entry',
-};
 
 export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
   const {
@@ -51,6 +42,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
     profile,
     setProfile,
     shelf,
+    dynamicIngredients,
     saveToShelf,
     removeFromShelf,
     findShelfItem,
@@ -75,8 +67,9 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         productMeta,
         rawText: rawIngredients,
         profile,
+        extraRecords: dynamicIngredients,
       }),
-    [productName, productMeta, rawIngredients, profile]
+    [productName, productMeta, rawIngredients, profile, dynamicIngredients]
   );
 
   const displayBrand = brand || savedEntry?.brand;
@@ -132,10 +125,8 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
   ];
 
   const badgeLabelText = displayOfficialImg
-    ? MATCH_BADGE_LABELS[displayMatchSource ?? 'brand_search']
-    : displayMatchSource && displayMatchSource !== 'manual'
-      ? MATCH_BADGE_LABELS[displayMatchSource]
-      : 'Captured photo';
+    ? 'Official product photo'
+    : 'Captured photo';
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -154,7 +145,9 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
 
         <View style={styles.topCenter}>
           <Text style={styles.topTitle} numberOfLines={1}>
-            {displayBrand ? `${displayBrand} • ${result.productName}` : result.productName}
+            {displayBrand
+              ? `${displayBrand} • ${result.productName}`
+              : result.productName}
           </Text>
           <Text style={styles.topSubtitle} numberOfLines={1}>
             {result.totalCount}{' '}
@@ -187,7 +180,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Product Photo & Brand Card (Official image preferred) */}
+        {/* Product Photo & Brand Card */}
         {(displayImageUri || displayBrand) && (
           <View style={styles.photoCard}>
             {displayImageUri ? (
@@ -221,18 +214,20 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
                 {result.productName}
               </Text>
               <View style={styles.photoBadgeRow}>
-                <View style={styles.sourcePill}>
-                  <Ionicons
-                    name={
-                      displayOfficialImg
-                        ? 'checkmark-circle'
-                        : 'camera-outline'
-                    }
-                    size={11}
-                    color={COLORS.emeraldText}
-                  />
-                  <Text style={styles.sourcePillText}>{badgeLabelText}</Text>
-                </View>
+                {displayImageUri && (
+                  <View style={styles.sourcePill}>
+                    <Ionicons
+                      name={
+                        displayOfficialImg
+                          ? 'checkmark-circle'
+                          : 'camera-outline'
+                      }
+                      size={11}
+                      color={COLORS.emeraldText}
+                    />
+                    <Text style={styles.sourcePillText}>{badgeLabelText}</Text>
+                  </View>
+                )}
                 {category ? (
                   <Text style={styles.photoCategoryText}>{category}</Text>
                 ) : null}
@@ -303,7 +298,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
 
           <View style={styles.heroDivider} />
 
-          {/* Multi-segment breakdown bar */}
+          {/* Multi-segment breakdown bar (NO Unlisted segment) */}
           <View style={styles.segmentTrack}>
             {result.poreCloggerCount > 0 && (
               <View
@@ -338,20 +333,9 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
                 ]}
               />
             )}
-            {result.neutralCount > 0 && (
-              <View
-                style={[
-                  styles.segment,
-                  {
-                    flex: result.neutralCount,
-                    backgroundColor: COLORS.neutralDot,
-                  },
-                ]}
-              />
-            )}
           </View>
 
-          {/* Breakdown legend */}
+          {/* Breakdown legend (NO Unlisted item) */}
           <View style={styles.legendRow}>
             <Text style={[styles.legendItem, { color: '#F79A84' }]}>
               • {result.poreCloggerCount}{' '}
@@ -372,11 +356,6 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
             <Text style={[styles.legendItem, { color: '#7EE2BC' }]}>
               • {result.safeCount} Safe
             </Text>
-            {result.neutralCount > 0 && (
-              <Text style={[styles.legendItem, { color: '#B7C4BE' }]}>
-                • {result.neutralCount} Unlisted
-              </Text>
-            )}
           </View>
         </View>
 
@@ -459,8 +438,8 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
                 No triggers detected for your profile
               </Text>
               <Text style={styles.allClearBody}>
-                None of the recognized ingredients match your active
-                pore-clogging, fungal acne, or irritation filters.
+                None of the ingredients match your active pore-clogging, fungal
+                acne, or irritation filters.
               </Text>
             </View>
           </View>
@@ -490,32 +469,8 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
           </View>
         ) : (
           <Text style={styles.emptySectionText}>
-            No safe recognized ingredients found in this list.
+            No safe ingredients in this list.
           </Text>
-        )}
-
-        {/* Unlisted / Neutral Section */}
-        {result.neutral.length > 0 && (
-          <>
-            <View style={[styles.sectionHeaderRow, styles.sectionGap]}>
-              <Text style={styles.sectionTitle}>
-                Unlisted / Neutral ({result.neutral.length})
-              </Text>
-            </View>
-            <View style={styles.chipsWrap}>
-              {result.neutral.map((item, idx) => (
-                <TouchableOpacity
-                  key={`${item.rawName}-${idx}`}
-                  activeOpacity={0.8}
-                  onPress={() => setSelectedIngredient(item)}
-                  style={styles.neutralChip}
-                >
-                  <View style={styles.neutralDot} />
-                  <Text style={styles.neutralChipText}>{item.displayName}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </>
         )}
 
         {/* Bottom Actions */}
@@ -529,7 +484,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         </TouchableOpacity>
 
         <Text style={styles.disclaimerText}>
-          PoreCheck offline clinical reference • Not medical advice.
+          PoreCheck clinical reference • Not medical advice.
         </Text>
       </ScrollView>
 
@@ -894,28 +849,6 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '700',
     color: COLORS.textPrimary,
-  },
-  neutralChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: COLORS.neutralSoft,
-    borderWidth: 1,
-    borderColor: COLORS.neutralBorder,
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  neutralDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: COLORS.neutralDot,
-  },
-  neutralChipText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: COLORS.neutralText,
   },
   emptySectionText: {
     fontSize: 13,

@@ -9,11 +9,13 @@ import React, {
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { INITIAL_SHELF_PRODUCTS } from '../data/samples';
 import type {
+  IngredientRecord,
   ProPlan,
   ScanMatchSource,
   ShelfProduct,
   SkinProfile,
 } from '../types/inci';
+import { normalizeIngredientKey } from '../utils/analyzer';
 
 const STORAGE_KEY = '@porecheck/state_v1';
 
@@ -29,6 +31,7 @@ interface PersistedState {
   proPlan: ProPlan;
   shelf: ShelfProduct[];
   geminiApiKey: string;
+  dynamicIngredients: Record<string, IngredientRecord>;
 }
 
 export interface SaveShelfInput {
@@ -52,8 +55,10 @@ interface AppContextValue {
   proPlan: ProPlan;
   shelf: ShelfProduct[];
   geminiApiKey: string;
+  dynamicIngredients: Record<string, IngredientRecord>;
   setProfile: (next: SkinProfile) => void;
   setGeminiApiKey: (key: string) => void;
+  mergeDynamicIngredients: (records: IngredientRecord[]) => void;
   completeOnboarding: () => void;
   resetOnboarding: () => void;
   activatePro: (plan: ProPlan) => void;
@@ -75,6 +80,7 @@ const DEFAULT_PERSISTED: PersistedState = {
   proPlan: 'yearly',
   shelf: INITIAL_SHELF_PRODUCTS,
   geminiApiKey: ENV_GEMINI_KEY,
+  dynamicIngredients: {},
 };
 
 const AppContext = createContext<AppContextValue>({
@@ -82,6 +88,7 @@ const AppContext = createContext<AppContextValue>({
   ...DEFAULT_PERSISTED,
   setProfile: () => undefined,
   setGeminiApiKey: () => undefined,
+  mergeDynamicIngredients: () => undefined,
   completeOnboarding: () => undefined,
   resetOnboarding: () => undefined,
   activatePro: () => undefined,
@@ -135,9 +142,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
                 ? parsed.shelf
                 : INITIAL_SHELF_PRODUCTS,
             geminiApiKey:
-              typeof parsed.geminiApiKey === 'string' && parsed.geminiApiKey.trim()
+              typeof parsed.geminiApiKey === 'string' &&
+              parsed.geminiApiKey.trim()
                 ? parsed.geminiApiKey.trim()
                 : ENV_GEMINI_KEY,
+            dynamicIngredients:
+              parsed.dynamicIngredients &&
+              typeof parsed.dynamicIngredients === 'object'
+                ? parsed.dynamicIngredients
+                : {},
           });
         }
       } catch {
@@ -181,6 +194,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const setGeminiApiKey = useCallback(
     (key: string) => {
       updateState((prev) => ({ ...prev, geminiApiKey: key.trim() }));
+    },
+    [updateState]
+  );
+
+  const mergeDynamicIngredients = useCallback(
+    (records: IngredientRecord[]) => {
+      if (!records || records.length === 0) return;
+      updateState((prev) => {
+        const merged: Record<string, IngredientRecord> = {
+          ...prev.dynamicIngredients,
+        };
+        for (const rec of records) {
+          const canonicalKey = normalizeIngredientKey(rec.inciName);
+          if (canonicalKey) merged[canonicalKey] = rec;
+          for (const alias of rec.aliases) {
+            const aliasKey = normalizeIngredientKey(alias);
+            if (aliasKey) merged[aliasKey] = rec;
+          }
+        }
+        return {
+          ...prev,
+          dynamicIngredients: merged,
+        };
+      });
     },
     [updateState]
   );
@@ -293,8 +330,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       proPlan: state.proPlan,
       shelf: state.shelf,
       geminiApiKey: state.geminiApiKey,
+      dynamicIngredients: state.dynamicIngredients,
       setProfile,
       setGeminiApiKey,
+      mergeDynamicIngredients,
       completeOnboarding,
       resetOnboarding,
       activatePro,
@@ -308,6 +347,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       state,
       setProfile,
       setGeminiApiKey,
+      mergeDynamicIngredients,
       completeOnboarding,
       resetOnboarding,
       activatePro,

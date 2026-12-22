@@ -26,7 +26,7 @@ type Props = CompositeScreenProps<
 type ShelfFilter = 'all' | 'attention' | 'safe';
 
 export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
-  const { shelf, profile } = useApp();
+  const { shelf, profile, dynamicIngredients } = useApp();
   const [filter, setFilter] = useState<ShelfFilter>('all');
 
   const evaluatedItems = useMemo(() => {
@@ -36,10 +36,11 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
         productMeta: item.meta,
         rawText: item.rawIngredients,
         profile,
+        extraRecords: dynamicIngredients,
       });
       return { item, analysis };
     });
-  }, [shelf, profile]);
+  }, [shelf, profile, dynamicIngredients]);
 
   const safeCount = useMemo(
     () => evaluatedItems.filter((x) => x.analysis.score >= 50).length,

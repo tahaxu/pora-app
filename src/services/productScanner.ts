@@ -1,27 +1,25 @@
 import { Platform } from 'react-native';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { requireOptionalNativeModule } from 'expo-modules-core';
-import type { ScanMatchSource } from '../types/inci';
-import { parseIngredientList } from '../utils/analyzer';
-import { parseLabelOcrText } from './labelParser';
+import type { IngredientRecord } from '../types/inci';
+import { lookupIngredient, parseIngredientList } from '../utils/analyzer';
 import {
-  identifyProductOnline,
-  inferCategory,
-  lookupByBrandAndName,
-  lookupCleanImageViaWikipedia,
-  type ProductMatch,
-} from './productLookup';
+  extractIngredientsFromImageWithGemini,
+  validateAndEnrichIngredientsWithGemini,
+} from './geminiService';
 
-export interface ImageScanOutcome {
+export interface ExtractIngredientsOutcome {
+  ok: boolean;
   ingredientsText: string;
-  brand?: string;
-  productName: string;
-  category: string;
-  meta: string;
-  officialImageUrl?: string;
-  matchSource?: ScanMatchSource;
-  ocrEngine: 'gemini' | 'mlkit_vision' | 'cloud_ocr' | 'none';
-  statusMessage?: string;
+  engine: 'gemini' | 'mlkit_vision' | 'cloud_ocr' | 'none';
+  error?: string;
+}
+
+export interface PrepareIngredientsOutcome {
+  ok: boolean;
+  newRecords: IngredientRecord[];
+  invalidNames?: string[];
+  error?: string;
 }
 
 interface PreparedImage {
@@ -29,12 +27,67 @@ interface PreparedImage {
   base64?: string;
 }
 
-interface GeminiResult {
-  brand?: string | null;
-  productName?: string | null;
-  category?: string | null;
-  ingredients?: string | null;
-  volume?: string | null;
+const STRICT_HEADER_REGEX =
+  /(?:^|[\n\r.:;\s])(ingredients|içindekiler|icindekiler|ingrédients|ingredientes|ingredienti|zutaten|composición|composicion|inci(?:\s+list)?)\s*[:：\-]?\s*/i;
+
+const STOP_MARKER_REGEX =
+  /\b(made in|dist\.?\s*by|distributed by|manufactured (?:in|by|for)|directions|how to use|usage|kullanım|kullanim|uyarı|uyari|warnings?|caution|batch|lot\s*(?:no)?|exp\.?|www\.|https?:\/\/)\b/i;
+
+const INCI_FALLBACK_KEYWORDS = [
+  'aqua',
+  'water',
+  'glycerin',
+  'glycol',
+  'alcohol',
+  'sodium',
+  'niacinamide',
+  'dimethicone',
+  'ceramide',
+  'phenoxyethanol',
+  'tocopherol',
+  'panthenol',
+  'acid',
+  'extract',
+  'oil',
+  'stearate',
+  'polysorbate',
+  'carbomer',
+  'xanthan',
+  'hyaluronate',
+];
+
+function extractStrictIngredientsFromRawOcr(rawText: string): string[] {
+  const cleaned = rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/([A-Za-zÀ-ÖØ-öø-ÿ])-\s*\n\s*([A-Za-zÀ-ÖØ-öø-ÿ])/g, '$1$2')
+    .replace(/[•·▪●|]/g, ', ')
+    .trim();
+
+  const headerMatch = STRICT_HEADER_REGEX.exec(cleaned);
+  let block = '';
+
+  if (headerMatch && headerMatch.index !== undefined) {
+    const after = cleaned.slice(headerMatch.index + headerMatch[0].length);
+    const stop = STOP_MARKER_REGEX.exec(after);
+    block = stop ? after.slice(0, stop.index) : after;
+  } else {
+    const lower = cleaned.toLowerCase();
+    const hits = INCI_FALLBACK_KEYWORDS.filter((kw) => lower.includes(kw)).length;
+    const commas = (cleaned.match(/,/g) || []).length;
+    if (hits >= 3 && commas >= 2) {
+      block = cleaned;
+    }
+  }
+
+  if (!block) return [];
+
+  return parseIngredientList(block.replace(/\n+/g, ' ')).filter((item) => {
+    if (item.length < 2 || item.length > 75) return false;
+    if (/^\d+$/.test(item)) return false;
+    if (/[!?]/.test(item)) return false;
+    if (/www\.|https?:/i.test(item)) return false;
+    return /[A-Za-z]/.test(item);
+  });
 }
 
 async function prepareImageForOcr(uri: string): Promise<PreparedImage> {
@@ -43,7 +96,7 @@ async function prepareImageForOcr(uri: string): Promise<PreparedImage> {
     context.resize({ width: 1200 });
     const rendered = await context.renderAsync();
     let result = await rendered.saveAsync({
-      compress: 0.78,
+      compress: 0.8,
       format: SaveFormat.JPEG,
       base64: true,
     });
@@ -53,7 +106,7 @@ async function prepareImageForOcr(uri: string): Promise<PreparedImage> {
       retryCtx.resize({ width: 900 });
       const retryRendered = await retryCtx.renderAsync();
       result = await retryRendered.saveAsync({
-        compress: 0.62,
+        compress: 0.65,
         format: SaveFormat.JPEG,
         base64: true,
       });
@@ -72,15 +125,12 @@ async function tryNativeOcr(uri: string): Promise<string | null> {
   if (Platform.OS === 'web') return null;
 
   try {
-    // Check optional native module first so Expo Go (without ML Kit) never throws.
     const nativeMod = requireOptionalNativeModule<{
       isSupported?: boolean;
       extractTextFromImage?: (u: string) => Promise<string[]>;
     }>('ExpoTextExtractor');
 
-    if (!nativeMod || !nativeMod.isSupported) {
-      return null;
-    }
+    if (!nativeMod || !nativeMod.isSupported) return null;
 
     const blocks = await require('expo-text-extractor').extractTextFromImage(uri);
     if (Array.isArray(blocks) && blocks.length > 0) {
@@ -93,114 +143,30 @@ async function tryNativeOcr(uri: string): Promise<string | null> {
   }
 }
 
-async function tryCloudOcr(
-  base64?: string
-): Promise<{ text: string | null; rateLimited: boolean; failed: boolean }> {
-  if (!base64) {
-    return { text: null, rateLimited: false, failed: true };
-  }
-
-  const runEngine = async (engine: '2' | '1') => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 16000);
-    try {
-      const body =
-        `base64Image=${encodeURIComponent(`data:image/jpeg;base64,${base64}`)}` +
-        `&OCREngine=${engine}&scale=true&detectOrientation=true`;
-
-      const res = await fetch('https://api.ocr.space/parse/image', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          apikey: 'helloworld',
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body,
-      });
-
-      if (res.status === 429) {
-        return { text: null, rateLimited: true, failed: true };
-      }
-      if (!res.ok) {
-        return { text: null, rateLimited: false, failed: true };
-      }
-
-      const json = (await res.json()) as {
-        IsErroredOnProcessing?: boolean;
-        ParsedResults?: { ParsedText?: string }[];
-      };
-
-      if (json.IsErroredOnProcessing) {
-        return { text: null, rateLimited: false, failed: true };
-      }
-
-      const text = (json.ParsedResults?.[0]?.ParsedText || '').trim();
-      return { text: text || null, rateLimited: false, failed: !text };
-    } catch {
-      return { text: null, rateLimited: false, failed: true };
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-
-  const first = await runEngine('2');
-  if (first.text || first.rateLimited) return first;
-  return runEngine('1');
-}
-
-async function tryGeminiVision(
-  base64: string | undefined,
-  apiKey: string
-): Promise<GeminiResult | null> {
-  if (!base64 || !apiKey.trim()) return null;
-
+async function tryCloudOcr(base64?: string): Promise<string | null> {
+  if (!base64) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
+  const timer = setTimeout(() => controller.abort(), 16000);
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-    const prompt =
-      'Analyze this skincare product photo. ' +
-      '1. Extract the exact visible INCI ingredient list verbatim separated by commas. ' +
-      '2. Identify the brand and exact product name from text or packaging design (use Google Search if only ingredients or bottle design are visible). ' +
-      '3. If ingredients are not visible on the bottle, look up the product official INCI list via Google Search if confident. ' +
-      'Respond ONLY with a valid JSON object (no markdown fences): ' +
-      '{"brand": string|null, "productName": string|null, "category": string|null, "volume": string|null, "ingredients": string|null}.';
-
-    const res = await fetch(endpoint, {
+    const body =
+      `base64Image=${encodeURIComponent(`data:image/jpeg;base64,${base64}`)}` +
+      '&OCREngine=2&scale=true&detectOrientation=true';
+    const res = await fetch('https://api.ocr.space/parse/image', {
       method: 'POST',
       signal: controller.signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              {
-                inlineData: {
-                  mimeType: 'image/jpeg',
-                  data: base64,
-                },
-              },
-            ],
-          },
-        ],
-        tools: [{ google_search: {} }],
-      }),
+      headers: {
+        apikey: 'helloworld',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body,
     });
-
     if (!res.ok) return null;
-    const data = (await res.json()) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
+    const json = (await res.json()) as {
+      IsErroredOnProcessing?: boolean;
+      ParsedResults?: { ParsedText?: string }[];
     };
-    const raw =
-      data.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text || '')
-        .join('')
-        .trim() || '';
-
-    const jsonMatch = raw.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return null;
-    return JSON.parse(jsonMatch[0]) as GeminiResult;
+    if (json.IsErroredOnProcessing) return null;
+    return (json.ParsedResults?.[0]?.ParsedText || '').trim() || null;
   } catch {
     return null;
   } finally {
@@ -208,136 +174,176 @@ async function tryGeminiVision(
   }
 }
 
-export async function scanProductImage(params: {
+/**
+ * Extracts ONLY the real INCI ingredients visible in the photo.
+ * Never detects brands automatically and returns an error if no ingredients list is present.
+ */
+export async function extractIngredientsFromPhoto(params: {
   uri: string;
   geminiApiKey?: string;
   onProgress?: (stage: string) => void;
-}): Promise<ImageScanOutcome> {
+}): Promise<ExtractIngredientsOutcome> {
   const { uri, geminiApiKey, onProgress } = params;
 
-  onProgress?.('Preparing image...');
+  onProgress?.('Preparing photo...');
   const prepared = await prepareImageForOcr(uri);
 
-  // 1. Optional Gemini AI Vision + Google Search (when user configured API key)
-  if (geminiApiKey && geminiApiKey.trim()) {
-    onProgress?.('Analyzing label & bottle design with AI Vision...');
-    const ai = await tryGeminiVision(prepared.base64, geminiApiKey);
-    if (ai && (ai.ingredients || ai.productName || ai.brand)) {
-      const cleanedIngs = ai.ingredients
-        ? parseIngredientList(ai.ingredients).join(', ')
-        : '';
-      let officialImageUrl: string | undefined;
-      if (ai.brand || ai.productName) {
-        onProgress?.('Finding official product photo...');
-        const imgLookup = await lookupByBrandAndName(
-          ai.brand || null,
-          ai.productName || null,
-          parseIngredientList(cleanedIngs)
-        );
-        officialImageUrl = imgLookup?.officialImageUrl;
-        if (!officialImageUrl && (ai.brand || ai.productName)) {
-          officialImageUrl = await lookupCleanImageViaWikipedia(
-            `${ai.brand || ''} ${ai.productName || ''}`.trim()
-          );
-        }
-      }
+  if (geminiApiKey?.trim() && prepared.base64) {
+    onProgress?.('Reading ingredients with AI Vision...');
+    const ai = await extractIngredientsFromImageWithGemini(
+      prepared.base64,
+      geminiApiKey
+    );
 
-      const name = ai.productName?.trim() || 'Scanned Product';
-      const brand = ai.brand?.trim() || undefined;
-      const category = ai.category?.trim() || inferCategory(`${brand || ''} ${name}`);
-      const count = parseIngredientList(cleanedIngs).length;
-      const meta = ai.volume?.trim() || (count > 0 ? `${count} ingredients` : category);
-
+    if (ai.ok && ai.ingredients.length > 0) {
       return {
-        ingredientsText: cleanedIngs,
-        brand,
-        productName: name,
-        category,
-        meta,
-        officialImageUrl,
-        matchSource: 'ai_vision',
-        ocrEngine: 'gemini',
-        statusMessage: cleanedIngs
-          ? undefined
-          : 'Product identified, but no ingredients list was visible.',
+        ok: true,
+        ingredientsText: ai.ingredients.join(', '),
+        engine: 'gemini',
       };
     }
+
+    // If Gemini explicitly determined there is no ingredients list in the photo, return error directly.
+    if (!ai.hasIngredients && ai.error?.includes('No ingredients list found')) {
+      return {
+        ok: false,
+        ingredientsText: '',
+        engine: 'gemini',
+        error: ai.error,
+      };
+    }
+
+    // Fall through to local/cloud OCR only if Gemini itself had a network/key error.
+    onProgress?.('Switching to backup OCR...');
   }
 
-  // 2. Real OCR Pipeline (ML Kit / Vision on-device first, OCR.space fallback for Expo Go / Web)
-  onProgress?.('Reading ingredients from photo...');
-  let ocrText = await tryNativeOcr(prepared.uri);
-  let ocrEngine: ImageScanOutcome['ocrEngine'] = ocrText ? 'mlkit_vision' : 'none';
-  let rateLimited = false;
-  let ocrFailed = false;
+  onProgress?.('Reading text from photo...');
+  let rawOcr = await tryNativeOcr(prepared.uri);
+  let engine: ExtractIngredientsOutcome['engine'] = rawOcr
+    ? 'mlkit_vision'
+    : 'none';
 
-  if (!ocrText) {
-    const cloud = await tryCloudOcr(prepared.base64);
-    ocrText = cloud.text;
-    rateLimited = cloud.rateLimited;
-    ocrFailed = cloud.failed;
-    if (ocrText) ocrEngine = 'cloud_ocr';
+  if (!rawOcr) {
+    rawOcr = await tryCloudOcr(prepared.base64);
+    if (rawOcr) engine = 'cloud_ocr';
   }
 
-  if (!ocrText) {
+  if (!rawOcr) {
     return {
+      ok: false,
       ingredientsText: '',
-      productName: '',
-      category: 'Skincare',
-      meta: '',
-      ocrEngine: 'none',
-      statusMessage: rateLimited
-        ? 'Free cloud OCR is temporarily busy (rate limit). Please try again in a moment, or paste the ingredients below.'
-        : ocrFailed
-          ? 'Could not read text from this photo. Move closer to the ingredient list in good lighting, or paste it manually below.'
-          : 'No text detected on this label. Retake with a clear close-up of the ingredient list.',
+      engine: 'none',
+      error:
+        'No ingredients list found in this image. Please capture or select a clear photo of the INGREDIENTS / İÇİNDEKİLER section.',
     };
   }
 
-  // 3. Parse extracted OCR text
-  const parsed = parseLabelOcrText(ocrText);
-
-  // 4. Online brand/product & official image lookup
-  onProgress?.(
-    parsed.detectedBrand
-      ? `Looking up ${parsed.detectedBrand} product photo...`
-      : 'Searching online to identify brand & product...'
-  );
-  const match: ProductMatch | null = await identifyProductOnline(parsed);
-
-  // 5. Never fall back to hardcoded Daily Moisturizer ingredients!
-  const finalIngredientsText =
-    parsed.extractedIngredientsText || match?.onlineIngredientsText || '';
-  const finalIngCount = parseIngredientList(finalIngredientsText).length;
-
-  const finalBrand = match?.brand || parsed.detectedBrand || undefined;
-  const finalName =
-    match?.productName || parsed.detectedProductName || 'Scanned Product';
-  const finalCategory =
-    match?.category || inferCategory(`${finalBrand || ''} ${finalName}`);
-  const finalMeta =
-    parsed.detectedVolumeMeta ||
-    match?.meta ||
-    (finalIngCount > 0 ? `${finalIngCount} ingredients` : finalCategory);
-
-  let statusMessage: string | undefined;
-  if (!finalIngredientsText) {
-    statusMessage = finalBrand
-      ? `Detected ${finalBrand}, but could not read the ingredients list from this photo. Photograph the back label or paste INCI text below.`
-      : 'Text was read, but no INCI ingredient list was found. Retake a sharper close-up of the INGREDIENTS section or edit below.';
-  } else if (!parsed.extractedIngredientsText && match?.onlineIngredientsText) {
-    statusMessage = `Matched ${match.displayName} online and loaded its ingredient list.`;
+  const parsed = extractStrictIngredientsFromRawOcr(rawOcr);
+  if (parsed.length < 2) {
+    return {
+      ok: false,
+      ingredientsText: '',
+      engine,
+      error:
+        'No ingredients list found in this image. Make sure the INGREDIENTS / İÇİNDEKİLER label is sharp and well-lit.',
+    };
   }
 
   return {
-    ingredientsText: finalIngredientsText,
-    brand: finalBrand,
-    productName: finalName,
-    category: finalCategory,
-    meta: finalMeta,
-    officialImageUrl: match?.officialImageUrl,
-    matchSource: match?.matchSource,
-    ocrEngine,
-    statusMessage,
+    ok: true,
+    ingredientsText: parsed.join(', '),
+    engine,
+  };
+}
+
+function isObviouslyInvalidToken(name: string): boolean {
+  const trimmed = name.trim();
+  if (trimmed.length < 2) return true;
+  if (/^\d[\d\s.,\-/]*$/.test(trimmed)) return true;
+  if (/www\.|https?:|\.com\b/i.test(trimmed)) return true;
+  if (/[!?@#$%^*=<>]/.test(trimmed)) return true;
+  return false;
+}
+
+/**
+ * Validates every ingredient before navigating to ResultScreen.
+ * Ensures ZERO "Unlisted" items: unknown ingredients are strictly validated
+ * and clinically scored by Gemini, and fake/non-existent ingredients return an error.
+ */
+export async function prepareIngredientsForAnalysis(params: {
+  rawText: string;
+  existingDynamicRecords: Record<string, IngredientRecord>;
+  geminiApiKey?: string;
+  onProgress?: (stage: string) => void;
+}): Promise<PrepareIngredientsOutcome> {
+  const { rawText, existingDynamicRecords, geminiApiKey, onProgress } = params;
+  const parsedNames = parseIngredientList(rawText);
+
+  if (parsedNames.length === 0) {
+    return {
+      ok: false,
+      newRecords: [],
+      error: 'Please scan or enter at least one ingredient before analyzing.',
+    };
+  }
+
+  const obviouslyInvalid = parsedNames.filter(isObviouslyInvalidToken);
+  if (obviouslyInvalid.length > 0) {
+    return {
+      ok: false,
+      newRecords: [],
+      invalidNames: obviouslyInvalid,
+      error: `Unrecognized or invalid ingredient(s): ${obviouslyInvalid.join(', ')}. Please enter real cosmetic INCI ingredients only.`,
+    };
+  }
+
+  const unknowns = parsedNames.filter(
+    (name) => !lookupIngredient(name, existingDynamicRecords)
+  );
+
+  if (unknowns.length === 0) {
+    return {
+      ok: true,
+      newRecords: [],
+    };
+  }
+
+  if (!geminiApiKey?.trim()) {
+    return {
+      ok: false,
+      newRecords: [],
+      error:
+        'Add your Gemini API key in Profile → AI Vision Scanner (or set EXPO_PUBLIC_GEMINI_API_KEY) to verify and score ingredients outside the offline dictionary.',
+    };
+  }
+
+  onProgress?.(`Verifying ${unknowns.length} ingredient(s) with AI...`);
+  const validation = await validateAndEnrichIngredientsWithGemini(
+    unknowns,
+    geminiApiKey
+  );
+
+  if (!validation.ok) {
+    return {
+      ok: false,
+      newRecords: [],
+      error:
+        validation.error ||
+        'Could not verify unknown ingredients online. Please check your internet connection and Gemini API key in Profile → AI Vision Scanner.',
+    };
+  }
+
+  if (validation.invalidNames.length > 0) {
+    return {
+      ok: false,
+      newRecords: [],
+      invalidNames: validation.invalidNames,
+      error: `Unrecognized or invalid ingredient(s): ${validation.invalidNames.join(', ')}. Please enter real cosmetic INCI ingredients only.`,
+    };
+  }
+
+  return {
+    ok: true,
+    newRecords: validation.validRecords,
   };
 }

@@ -1,35 +1,22 @@
 # PoreCheck — Clinical INCI AI
 
-**PoreCheck**, Android, iOS ve Web (**Vercel**) uyumlu, **Expo SDK 58 + React Native + TypeScript** ile geliştirilmiş gerçek OCR ve çevrimiçi ürün tanıma destekli bir cilt bakım içerik (INCI) analiz uygulamasıdır.
+**PoreCheck**, Android, iOS ve Web (**Vercel**) uyumlu, **Expo SDK 58 + React Native + TypeScript** ile geliştirilmiş cilt bakım içerik (INCI) analiz uygulamasıdır.
 
-## Öne Çıkan Özellikler
-- **Markalı Açılış Ekranı ve Uygulama İkonları:** Özel `#0D2B20` koyu orman yeşili **PoreCheck** ikon seti ve Android 12+ uyumlu `expo-splash-screen` yapılandırması.
-- **Gerçek Kamera / Galeri OCR (Demo Label Kaldırıldı):**
-  - Yerel Android APK / iOS derlemelerinde **cihaz üstü ML Kit / Vision OCR** (`expo-text-extractor`) ile anlık ve limitsiz etiket okuma.
-  - Web ve Expo Go ortamlarında otomatik **OCR.space** yedek metin tanıma.
-  - Çekilen veya galeriden seçilen fotoğraftaki gerçek INCI listesini okur (asla varsayılan `Daily Moisturizer` içeriğine düşmez).
-- **Otomatik Marka, Ürün Adı ve Resmi Fotoğraf Bulma:**
-  - Etikette barkod veya marka görünüyorsa **Open Beauty Facts** üzerinden resmi ürün adını ve stüdyo fotoğrafını bulup **Sonuç** ve **My Shelf** ekranlarında gösterir.
-  - Marka görünmüyorsa **içerik listesi parmak izi (*ingredient fingerprint*)** ile çevrimiçi arama yaparak ürünü eşleştirir; bulunamazsa çekilen fotoğrafı korur.
-  - **Opsiyonel Gemini AI Vision + Google Search** (`Profile → AI Vision Scanner`): Cihazınızda saklanan ücretsiz bir Gemini API anahtarıyla markasız şişe tasarımlarından dahi tanıma yapılabilir.
-- **101 Gerçek INCI Bileşeni:** Yaygın tüm nemlendirici, temizleyici, serum ve güneş kremi içeriklerini kapsayan klinik sözlük (`SearchScreen` ve analiz motoru).
-- **Kalıcı Yerel Durum (`AsyncStorage`):** Onboarding, cilt profili, PoreCheck Pro planı ve marka/resim bilgili **My Shelf** ürünleri cihazda saklanır.
+## Özellikler
+- **Gerçek Gemini Vision OCR:** Fotoğraftaki `INGREDIENTS / İÇİNDEKİLER` listesini yüksek doğrulukla okur; içerik listesi olmayan fotoğraflarda hata verir.
+- **Sıfır `Unlisted` & Sahte İçerik Engelleme:** Yerel **101** maddelik INCI sözlüğünde bulunmayan maddeler Gemini AI tarafından doğrulanır. Gerçek kozmetik bileşeni olmayan ifadeler reddedilir; gerçek bileşenler klinik puan ve açıklamalarla önbelleğe kaydedilir.
+- **İsteğe Bağlı Marka/Ürün Fotoğrafı:** `Scan` ekranında kullanıcı marka ve ürün adını girerse resmi ürün fotoğrafı çevrimiçi aranıp **Result** ve **My Shelf** ekranlarında gösterilir.
+- **Markalı Açılış Ekranı & İkonlar:** `#0D2B20` koyu orman yeşili **PoreCheck** ikon seti ve Android 12+ uyumlu `expo-splash-screen`.
 
-Tüm ekranlar ve buton davranışları için [PLAN.md](./PLAN.md) dosyasına bakabilirsiniz.
+## Ortam Değişkeni (`EXPO_PUBLIC_GEMINI_API_KEY`)
 
-## Kurulum ve Doğrulama
+Güvenlik için API anahtarı GitHub deposuna gömülmez. Kullanmak için:
+- **Uygulama içi:** `Profile → AI Vision Scanner` bölümüne yapıştırın.
+- **Vercel Web:** *Project Settings → Environment Variables* içine `EXPO_PUBLIC_GEMINI_API_KEY` ekleyin ve **Redeploy** yapın.
+- **EAS Android APK:** Expo / EAS *Environment Variables* içine `EXPO_PUBLIC_GEMINI_API_KEY` ekleyin, ardından:
+  ```bash
+  npx eas-cli@latest build -p android --profile preview
+  ```
+- Yerel geliştirme için `.env.example` dosyasını `.env.local` olarak kopyalayıp anahtarınızı girin.
 
-```bash
-npm install
-npx expo start
-npx tsc --noEmit
-npm run build:web
-```
-
-## Android APK Derlemesi (EAS Build)
-
-Güncel ikon/splash ekranı ve cihaz üstü ML Kit OCR modülünü içeren yeni bir `.apk` için:
-
-```bash
-npx eas-cli@latest build -p android --profile preview
-```
+Detaylı ekran akışı için [PLAN.md](./PLAN.md) dosyasına bakabilirsiniz.

@@ -7,7 +7,7 @@ import type {
   VerdictTone,
 } from '../types/inci';
 
-const normalizeKey = (value: string): string =>
+export const normalizeIngredientKey = (value: string): string =>
   value
     .toLowerCase()
     .replace(/\([^)]*\)/g, ' ')
@@ -19,9 +19,9 @@ const normalizeKey = (value: string): string =>
 const LOOKUP_MAP = new Map<string, IngredientRecord>();
 
 for (const record of INGREDIENT_DATABASE) {
-  LOOKUP_MAP.set(normalizeKey(record.inciName), record);
+  LOOKUP_MAP.set(normalizeIngredientKey(record.inciName), record);
   for (const alias of record.aliases) {
-    LOOKUP_MAP.set(normalizeKey(alias), record);
+    LOOKUP_MAP.set(normalizeIngredientKey(alias), record);
   }
 }
 
@@ -32,7 +32,7 @@ export function parseIngredientList(rawText: string): string[] {
 
   const stripped = rawText
     .trim()
-    .replace(/^(ingredients|içindekiler|inci)\s*:\s*/i, '');
+    .replace(/^(ingredients|içindekiler|icindekiler|inci)\s*:\s*/i, '');
 
   const parts = stripped.split(/[,;\n\r]+/);
   const seen = new Set<string>();
@@ -57,20 +57,30 @@ export function parseIngredientList(rawText: string): string[] {
   return result;
 }
 
-export function lookupIngredient(rawName: string): IngredientRecord | null {
-  const direct = normalizeKey(rawName);
+export function lookupIngredient(
+  rawName: string,
+  extraRecords?: Record<string, IngredientRecord>
+): IngredientRecord | null {
+  const direct = normalizeIngredientKey(rawName);
   if (!direct) return null;
 
   const exactMatch = LOOKUP_MAP.get(direct);
   if (exactMatch) return exactMatch;
 
+  if (extraRecords && extraRecords[direct]) {
+    return extraRecords[direct];
+  }
+
   // Try matching slash-separated INCI labels such as "Aqua / Water".
   if (rawName.includes('/')) {
     const segments = rawName.split('/');
     for (const seg of segments) {
-      const candidate = normalizeKey(seg);
+      const candidate = normalizeIngredientKey(seg);
       const match = LOOKUP_MAP.get(candidate);
       if (match) return match;
+      if (extraRecords && extraRecords[candidate]) {
+        return extraRecords[candidate];
+      }
     }
   }
 
@@ -83,6 +93,15 @@ export function lookupIngredient(rawName: string): IngredientRecord | null {
     }
   }
 
+  if (extraRecords) {
+    for (const record of Object.values(extraRecords)) {
+      if (record.inciName.toLowerCase() === rawLower) return record;
+      if (record.aliases.some((alias) => alias.toLowerCase() === rawLower)) {
+        return record;
+      }
+    }
+  }
+
   return null;
 }
 
@@ -91,8 +110,9 @@ export function analyzeIngredients(params: {
   productMeta: string;
   rawText: string;
   profile: SkinProfile;
+  extraRecords?: Record<string, IngredientRecord>;
 }): AnalysisResult {
-  const { productName, productMeta, rawText, profile } = params;
+  const { productName, productMeta, rawText, profile, extraRecords } = params;
   const parsedNames = parseIngredientList(rawText);
 
   const hasComedoneRiskFocus =
@@ -114,7 +134,7 @@ export function analyzeIngredients(params: {
   let neutralCount = 0;
 
   for (const rawName of parsedNames) {
-    const record = lookupIngredient(rawName);
+    const record = lookupIngredient(rawName, extraRecords);
 
     if (!record) {
       neutralCount += 1;
@@ -123,9 +143,8 @@ export function analyzeIngredients(params: {
         displayName: rawName,
         record: null,
         status: 'neutral',
-        badgeLabel: 'Unlisted',
-        reason:
-          'Not yet included in the Phase 1 offline INCI dictionary. Treated as neutral.',
+        badgeLabel: 'Pending',
+        reason: 'Ingredient could not be verified yet.',
         isBeneficialHighlight: false,
       });
       continue;
