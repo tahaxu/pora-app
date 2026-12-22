@@ -12,7 +12,7 @@ type GeminiPart =
   | { text: string }
   | { inlineData: { mimeType: string; data: string } };
 
-interface GeminiCallError {
+export interface GeminiCallError {
   kind: 'auth' | 'network' | 'unavailable';
   message: string;
 }
@@ -41,7 +41,7 @@ function safeParseJson<T>(raw: string): T | null {
   }
 }
 
-async function callGeminiJson<T>(params: {
+export async function callGeminiJson<T>(params: {
   apiKey: string;
   parts: GeminiPart[];
   timeoutMs?: number;
@@ -298,11 +298,13 @@ export interface GeminiValidationResult {
   ignoredNoise: string[];
   invalidNames: string[];
   error?: string;
+  errorKind?: GeminiCallError['kind'];
 }
 
 export async function validateAndEnrichIngredientsWithGemini(
   ingredientNames: string[],
-  apiKey: string
+  apiKey: string,
+  languageName?: string
 ): Promise<GeminiValidationResult> {
   if (ingredientNames.length === 0) {
     return { ok: true, validRecords: [], ignoredNoise: [], invalidNames: [] };
@@ -312,6 +314,10 @@ export async function validateAndEnrichIngredientsWithGemini(
   const ignoredNoise: string[] = [];
   const invalidNames: string[] = [];
   const BATCH_SIZE = 25;
+  const langClause =
+    languageName && languageName.toLowerCase() !== 'english'
+      ? `6. Write ALL human-readable text fields (category, whyItAffectsYou, quickVerdict, bestFor, watchOutIf, keyBenefits) in natural, accurate ${languageName}. Keep "inciName" in standard INCI/English and "irritationRisk" as one of "Very Low"|"Low"|"Moderate"|"High". `
+      : '';
 
   for (let i = 0; i < ingredientNames.length; i += BATCH_SIZE) {
     const batch = ingredientNames.slice(i, i + BATCH_SIZE);
@@ -332,6 +338,7 @@ export async function validateAndEnrichIngredientsWithGemini(
       'comedogenicRating MUST be integer 0-5. ' +
       'fungalAcneTrigger MUST be true for esters/fatty acids/polysorbates/stearates/distearates/oleates/most plant oils that feed Malassezia yeast (false for squalane, pure MCT, silicones, mineral oil, petrolatum, glycols, water, ceramides, hyaluronic acid, niacinamide). ' +
       'whyItAffectsYou: 1-2 clear clinical sentences. quickVerdict: 1-2 clear TL;DR sentences. bestFor: 2-4 short tags. watchOutIf: 1-3 concise bullets. keyBenefits: 2-4 concise bullets. ' +
+      langClause +
       'Return ONLY valid JSON: {"results": [{"input": string, "status": "valid"|"label_noise"|"invalid", "isRealCosmeticIngredient": boolean, "inciName": string, "category": string, "safetyScore": number, "comedogenicRating": 0|1|2|3|4|5, "fungalAcneTrigger": boolean, "irritationRisk": "Very Low"|"Low"|"Moderate"|"High", "whyItAffectsYou": string, "quickVerdict": string, "bestFor": string[], "watchOutIf": string[], "keyBenefits": string[]}]}.';
 
     const res = await callGeminiJson<{ results?: RawGeminiIngredientItem[] }>({
@@ -347,6 +354,7 @@ export async function validateAndEnrichIngredientsWithGemini(
         ignoredNoise: [],
         invalidNames: [],
         error: res.error.message,
+        errorKind: res.error.kind,
       };
     }
 
@@ -407,11 +415,12 @@ export async function validateAndEnrichIngredientsWithGemini(
 export type GeminiIngredientSearchResult =
   | { ok: true; found: true; record: IngredientRecord }
   | { ok: true; found: false; reason: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; errorKind?: GeminiCallError['kind'] };
 
 export async function searchIngredientWithGemini(
   query: string,
-  apiKey: string
+  apiKey: string,
+  languageName?: string
 ): Promise<GeminiIngredientSearchResult> {
   const trimmed = query.trim();
   if (!trimmed) {
@@ -421,6 +430,11 @@ export async function searchIngredientWithGemini(
       reason: 'Please enter a skincare or cosmetic ingredient name.',
     };
   }
+
+  const langClause =
+    languageName && languageName.toLowerCase() !== 'english'
+      ? `4. Write ALL human-readable text fields (reason, category, whyItAffectsYou, quickVerdict, bestFor, watchOutIf, keyBenefits) in natural, accurate ${languageName}. Keep "inciName" in standard INCI/English and "irritationRisk" as one of "Very Low"|"Low"|"Moderate"|"High". `
+      : '';
 
   const prompt =
     `You are a clinical cosmetic chemist evaluating a user search query: ${JSON.stringify(trimmed)}\n` +
@@ -439,6 +453,7 @@ export async function searchIngredientWithGemini(
     'bestFor: 2-4 short tags. ' +
     'watchOutIf: 1-3 concise bullets. ' +
     'keyBenefits: 2-4 concise bullets. ' +
+    langClause +
     'Return ONLY valid JSON: {"found": boolean, "reason": string, "inciName": string, "category": string, "safetyScore": number, "comedogenicRating": 0|1|2|3|4|5, "fungalAcneTrigger": boolean, "irritationRisk": "Very Low"|"Low"|"Moderate"|"High", "whyItAffectsYou": string, "quickVerdict": string, "bestFor": string[], "watchOutIf": string[], "keyBenefits": string[]}.';
 
   const res = await callGeminiJson<
@@ -453,6 +468,7 @@ export async function searchIngredientWithGemini(
     return {
       ok: false,
       error: res.error.message,
+      errorKind: res.error.kind,
     };
   }
 

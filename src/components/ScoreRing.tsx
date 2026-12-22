@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
+import { useI18n } from '../i18n';
 import { COLORS } from '../theme/theme';
 import type { VerdictTone } from '../types/inci';
 
@@ -23,6 +24,7 @@ export const ScoreRing: React.FC<ScoreRingProps> = ({
   size = 96,
   strokeWidth = 8,
 }) => {
+  const { t } = useI18n();
   const clamped = Math.max(0, Math.min(100, score));
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
@@ -59,7 +61,7 @@ export const ScoreRing: React.FC<ScoreRingProps> = ({
         <Text style={[styles.scoreText, { color: strokeColor }]}>
           {Math.round(clamped)}
         </Text>
-        <Text style={styles.outOfText}>out of 100</Text>
+        <Text style={styles.outOfText}>{t('result.outOf100')}</Text>
       </View>
     </View>
   );

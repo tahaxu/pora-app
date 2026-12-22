@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useApp } from '../context/AppContext';
+import { useI18n, type TranslationKey } from '../i18n';
 import type { RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SERIF_FONT, SPACING } from '../theme/theme';
 import type { ProPlan } from '../types/inci';
@@ -21,37 +22,36 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Paywall'>;
 
 const PLAN_OPTIONS: {
   key: ProPlan;
-  title: string;
-  subtitle: string;
+  titleKey: TranslationKey;
+  subtitleKey: TranslationKey;
   price: string;
-  unit: string;
-  weeklyEquiv: string;
-  badge?: string;
+  unitKey: TranslationKey;
+  weeklyEquivPrice?: string;
+  badgeKey?: TranslationKey;
 }[] = [
   {
     key: 'yearly',
-    title: 'Yearly',
-    subtitle: '5-day free trial included',
+    titleKey: 'paywall.yearly.title',
+    subtitleKey: 'paywall.yearly.subtitle',
     price: '$54.99',
-    unit: '/ year',
-    weeklyEquiv: '$1.06 / week',
-    badge: 'BEST VALUE',
+    unitKey: 'paywall.unit.year',
+    weeklyEquivPrice: '$1.06',
+    badgeKey: 'paywall.yearly.badge',
   },
   {
     key: 'monthly',
-    title: 'Monthly',
-    subtitle: 'Standard billing',
+    titleKey: 'paywall.monthly.title',
+    subtitleKey: 'paywall.monthly.subtitle',
     price: '$13.99',
-    unit: '/ month',
-    weeklyEquiv: '$3.50 / week',
+    unitKey: 'paywall.unit.month',
+    weeklyEquivPrice: '$3.50',
   },
   {
     key: 'weekly',
-    title: 'Weekly',
-    subtitle: 'Standard billing',
+    titleKey: 'paywall.weekly.title',
+    subtitleKey: 'paywall.weekly.subtitle',
     price: '$4.99',
-    unit: '/ week',
-    weeklyEquiv: 'Billed weekly',
+    unitKey: 'paywall.unit.week',
   },
 ];
 
@@ -60,6 +60,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
   const insets = useSafeAreaInsets();
   const { proPlan, isPro, activatePro, completeOnboarding, restorePurchases } =
     useApp();
+  const { t } = useI18n();
 
   const [selectedPlan, setSelectedPlan] = useState<ProPlan>(proPlan);
   const [infoModal, setInfoModal] = useState<{
@@ -87,24 +88,24 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
   const handleRestore = () => {
     const found = restorePurchases();
     setInfoModal({
-      title: 'Restore Purchases',
-      body: found
-        ? 'Your PoreCheck Pro access is already active on this device.'
-        : 'No previous App Store or Google Play subscription was found in this local preview build.',
+      title: t('paywall.restoreTitle'),
+      body: found ? t('paywall.restoreActive') : t('paywall.restoreNone'),
     });
   };
 
   const selectedObj =
     PLAN_OPTIONS.find((item) => item.key === selectedPlan) ?? PLAN_OPTIONS[0];
+  const selectedTitle = t(selectedObj.titleKey);
+  const selectedUnit = t(selectedObj.unitKey);
 
   const ctaLabel =
     selectedPlan === 'yearly'
       ? mode === 'manage' && isPro && proPlan === 'yearly'
-        ? 'Keep Yearly Trial'
-        : 'Try free for 5 days'
+        ? t('paywall.cta.keepYearly')
+        : t('paywall.cta.tryFree')
       : mode === 'manage' && isPro
-        ? `Switch to ${selectedObj.title}`
-        : `Start ${selectedObj.title} Plan`;
+        ? t('paywall.cta.switchTo', { plan: selectedTitle })
+        : t('paywall.cta.startPlan', { plan: selectedTitle });
 
   return (
     <View style={styles.container}>
@@ -128,10 +129,10 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
                 size={14}
                 color={COLORS.emeraldGlow}
               />
-              <Text style={styles.proBadgeText}>PORECHECK PRO</Text>
+              <Text style={styles.proBadgeText}>{t('paywall.badge')}</Text>
             </View>
             <TouchableOpacity
-              accessibilityLabel="Close paywall"
+              accessibilityLabel={t('paywall.closeLabel')}
               activeOpacity={0.82}
               onPress={exitToMain}
               style={styles.closeCircle}
@@ -140,9 +141,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.headline}>
-            Never miss an acne trigger again
-          </Text>
+          <Text style={styles.headline}>{t('paywall.headline')}</Text>
 
           {/* Trial Timeline */}
           <View style={styles.timelineCard}>
@@ -151,7 +150,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
                 <Ionicons name="checkmark" size={13} color={COLORS.textOnDark} />
               </View>
               <Text style={styles.timelineTextBold}>
-                Today: Full access unlocked
+                {t('paywall.timeline1')}
               </Text>
               <Text style={styles.timelinePrice}>$0.00</Text>
             </View>
@@ -164,9 +163,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
                   color={COLORS.emeraldGlow}
                 />
               </View>
-              <Text style={styles.timelineText}>
-                Day 4: Reminder notification sent
-              </Text>
+              <Text style={styles.timelineText}>{t('paywall.timeline2')}</Text>
             </View>
 
             <View style={styles.timelineRow}>
@@ -178,7 +175,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
                 />
               </View>
               <Text style={styles.timelineText}>
-                Day 5: {selectedObj.title} plan starts (cancel anytime)
+                {t('paywall.timeline3', { plan: selectedTitle })}
               </Text>
             </View>
           </View>
@@ -195,9 +192,11 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
                 onPress={() => setSelectedPlan(plan.key)}
                 style={[styles.planCard, active && styles.planCardActive]}
               >
-                {plan.badge && (
+                {plan.badgeKey && (
                   <View style={styles.bestValueBadge}>
-                    <Text style={styles.bestValueText}>{plan.badge}</Text>
+                    <Text style={styles.bestValueText}>
+                      {t(plan.badgeKey)}
+                    </Text>
                   </View>
                 )}
 
@@ -208,16 +207,22 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
                 </View>
 
                 <View style={styles.planLeft}>
-                  <Text style={styles.planTitle}>{plan.title}</Text>
-                  <Text style={styles.planSubtitle}>{plan.subtitle}</Text>
+                  <Text style={styles.planTitle}>{t(plan.titleKey)}</Text>
+                  <Text style={styles.planSubtitle}>{t(plan.subtitleKey)}</Text>
                 </View>
 
                 <View style={styles.planRight}>
                   <Text style={styles.planPrice}>
                     {plan.price}
-                    <Text style={styles.planUnit}>{plan.unit}</Text>
+                    <Text style={styles.planUnit}>{t(plan.unitKey)}</Text>
                   </Text>
-                  <Text style={styles.planEquiv}>{plan.weeklyEquiv}</Text>
+                  <Text style={styles.planEquiv}>
+                    {plan.weeklyEquivPrice
+                      ? t('paywall.equiv.week', {
+                          price: plan.weeklyEquivPrice,
+                        })
+                      : t('paywall.equiv.billedWeekly')}
+                  </Text>
                 </View>
               </TouchableOpacity>
             );
@@ -242,37 +247,40 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
 
         <Text style={styles.billingCaption}>
           {selectedPlan === 'yearly'
-            ? '5 days free, then $54.99/year. Cancel anytime in your store account.'
-            : `${selectedObj.price}${selectedObj.unit}. Simulated local preview — no real charge.`}
+            ? t('paywall.billing.yearly')
+            : t('paywall.billing.preview', {
+                price: selectedObj.price,
+                unit: selectedUnit,
+              })}
         </Text>
 
         <View style={styles.linksRow}>
           <TouchableOpacity onPress={handleRestore} hitSlop={8}>
-            <Text style={styles.linkText}>Restore purchases</Text>
+            <Text style={styles.linkText}>{t('paywall.restore')}</Text>
           </TouchableOpacity>
           <Text style={styles.linkDot}>•</Text>
           <TouchableOpacity
             hitSlop={8}
             onPress={() =>
               setInfoModal({
-                title: 'Terms of Use',
-                body: 'PoreCheck is an informational skincare ingredient analysis tool. This Expo Go & web preview simulates subscription selection locally without billing your card.',
+                title: t('paywall.termsTitle'),
+                body: t('paywall.termsBody'),
               })
             }
           >
-            <Text style={styles.linkText}>Terms</Text>
+            <Text style={styles.linkText}>{t('paywall.terms')}</Text>
           </TouchableOpacity>
           <Text style={styles.linkDot}>•</Text>
           <TouchableOpacity
             hitSlop={8}
             onPress={() =>
               setInfoModal({
-                title: 'Privacy Policy',
-                body: 'Your skin profile, saved shelf, and ingredient scans are stored locally on your device using AsyncStorage. No account is required.',
+                title: t('paywall.privacyTitle'),
+                body: t('paywall.privacyBody'),
               })
             }
           >
-            <Text style={styles.linkText}>Privacy</Text>
+            <Text style={styles.linkText}>{t('paywall.privacy')}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -294,7 +302,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
               style={styles.modalBtn}
               onPress={() => setInfoModal(null)}
             >
-              <Text style={styles.modalBtnText}>Got it</Text>
+              <Text style={styles.modalBtnText}>{t('common.gotIt')}</Text>
             </TouchableOpacity>
           </Pressable>
         </Pressable>

@@ -11,6 +11,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useApp } from '../context/AppContext';
+import {
+  concernDescription,
+  concernLabel,
+  concernTag,
+  useI18n,
+} from '../i18n';
 import type { RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
 import { SKIN_CONCERN_OPTIONS, type SkinConcern } from '../types/inci';
@@ -30,6 +36,7 @@ export const OnboardingConcernsScreen: React.FC<Props> = ({
 }) => {
   const mode = route.params?.mode ?? 'onboarding';
   const { profile, setProfile } = useApp();
+  const { t } = useI18n();
   const [selected, setSelected] = useState<SkinConcern[]>(profile.concerns);
 
   const toggleConcern = (key: SkinConcern) => {
@@ -57,7 +64,7 @@ export const OnboardingConcernsScreen: React.FC<Props> = ({
         {/* Top Progress Header */}
         <View style={styles.header}>
           <TouchableOpacity
-            accessibilityLabel="Go back"
+            accessibilityLabel={t('common.back')}
             activeOpacity={0.82}
             onPress={() => navigation.goBack()}
             style={styles.backBtn}
@@ -68,10 +75,12 @@ export const OnboardingConcernsScreen: React.FC<Props> = ({
           <View style={styles.progressCol}>
             <View style={styles.progressLabels}>
               <Text style={styles.stepText}>
-                {mode === 'edit' ? 'Edit Concerns' : 'Step 2 of 2'}
+                {mode === 'edit'
+                  ? t('onboarding.concerns.stepEdit')
+                  : t('onboarding.concerns.step')}
               </Text>
               <Text style={styles.percentText}>
-                {mode === 'edit' ? 'Trigger Filters' : '100%'}
+                {mode === 'edit' ? t('onboarding.concerns.filters') : '100%'}
               </Text>
             </View>
             {mode !== 'edit' && (
@@ -87,9 +96,9 @@ export const OnboardingConcernsScreen: React.FC<Props> = ({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          <Text style={styles.title}>What are you dealing with?</Text>
+          <Text style={styles.title}>{t('onboarding.concerns.title')}</Text>
           <Text style={styles.subtitle}>
-            Choose all that match what you see on your skin.
+            {t('onboarding.concerns.subtitle')}
           </Text>
 
           <View style={styles.optionsList}>
@@ -123,7 +132,9 @@ export const OnboardingConcernsScreen: React.FC<Props> = ({
 
                   <View style={styles.optionBody}>
                     <View style={styles.titleRow}>
-                      <Text style={styles.optionTitle}>{option.label}</Text>
+                      <Text style={styles.optionTitle}>
+                        {concernLabel(t, option.key)}
+                      </Text>
                       <View
                         style={[styles.tagPill, active && styles.tagPillActive]}
                       >
@@ -133,12 +144,14 @@ export const OnboardingConcernsScreen: React.FC<Props> = ({
                             active && styles.tagTextActive,
                           ]}
                         >
-                          {option.tag}
+                          {concernTag(t, option.key)}
                         </Text>
                       </View>
                     </View>
                     <Text style={styles.optionDesc}>
-                      Looks like: {option.description}
+                      {t('onboarding.concerns.looksLike', {
+                        description: concernDescription(t, option.key),
+                      })}
                     </Text>
                   </View>
 
@@ -167,8 +180,13 @@ export const OnboardingConcernsScreen: React.FC<Props> = ({
               color={COLORS.emeraldText}
             />
             <Text style={styles.counterText}>
-              {selected.length} active trigger{' '}
-              {selected.length === 1 ? 'filter' : 'filters'}
+              {selected.length === 1
+                ? t('onboarding.concerns.activeFilterOne', {
+                    count: selected.length,
+                  })
+                : t('onboarding.concerns.activeFilterMany', {
+                    count: selected.length,
+                  })}
             </Text>
           </View>
 
@@ -178,7 +196,9 @@ export const OnboardingConcernsScreen: React.FC<Props> = ({
             style={styles.ctaBtn}
           >
             <Text style={styles.ctaText}>
-              {mode === 'edit' ? 'Save Concerns' : 'Continue'}
+              {mode === 'edit'
+                ? t('onboarding.concerns.save')
+                : t('common.continue')}
             </Text>
             <Ionicons
               name={mode === 'edit' ? 'checkmark' : 'arrow-forward'}

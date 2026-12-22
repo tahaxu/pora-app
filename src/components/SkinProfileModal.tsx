@@ -10,6 +10,14 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  concernDescription,
+  concernLabel,
+  concernTag,
+  skinTypeLabel,
+  skinTypeSubtitle,
+  useI18n,
+} from '../i18n';
 import { COLORS, RADIUS, SERIF_FONT, SPACING } from '../theme/theme';
 import {
   SKIN_CONCERN_OPTIONS,
@@ -33,6 +41,7 @@ export const SkinProfileModal: React.FC<SkinProfileModalProps> = ({
   onClose,
 }) => {
   const insets = useSafeAreaInsets();
+  const { t } = useI18n();
   const [draftType, setDraftType] = useState<SkinType>(profile.skinType);
   const [draftConcerns, setDraftConcerns] = useState<SkinConcern[]>(
     profile.concerns
@@ -81,11 +90,11 @@ export const SkinProfileModal: React.FC<SkinProfileModalProps> = ({
 
           <View style={styles.headerRow}>
             <View style={styles.headerTextWrap}>
-              <Text style={styles.eyebrow}>ACTIVE SKIN PROFILE</Text>
-              <Text style={styles.title}>Personalize Triggers</Text>
+              <Text style={styles.eyebrow}>{t('skinModal.eyebrow')}</Text>
+              <Text style={styles.title}>{t('skinModal.title')}</Text>
             </View>
             <TouchableOpacity
-              accessibilityLabel="Close skin profile filter"
+              accessibilityLabel={t('skinModal.closeLabel')}
               onPress={onClose}
               style={styles.closeBtn}
               hitSlop={8}
@@ -99,7 +108,7 @@ export const SkinProfileModal: React.FC<SkinProfileModalProps> = ({
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            <Text style={styles.sectionLabel}>1. Skin type</Text>
+            <Text style={styles.sectionLabel}>{t('skinModal.sectionType')}</Text>
             <View style={styles.grid}>
               {SKIN_TYPE_OPTIONS.map((option) => {
                 const selected = draftType === option.key;
@@ -120,7 +129,7 @@ export const SkinProfileModal: React.FC<SkinProfileModalProps> = ({
                           selected && styles.typeTitleSelected,
                         ]}
                       >
-                        {option.label}
+                        {skinTypeLabel(t, option.key)}
                       </Text>
                       <View
                         style={[
@@ -137,14 +146,18 @@ export const SkinProfileModal: React.FC<SkinProfileModalProps> = ({
                         )}
                       </View>
                     </View>
-                    <Text style={styles.typeSubtitle}>{option.subtitle}</Text>
+                    <Text style={styles.typeSubtitle}>
+                      {skinTypeSubtitle(t, option.key)}
+                    </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
 
             <View style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionLabel}>2. Active trigger filters</Text>
+              <Text style={styles.sectionLabel}>
+                {t('skinModal.sectionConcerns')}
+              </Text>
               <View style={styles.countPill}>
                 <Ionicons
                   name="sparkles-outline"
@@ -152,7 +165,7 @@ export const SkinProfileModal: React.FC<SkinProfileModalProps> = ({
                   color={COLORS.emeraldText}
                 />
                 <Text style={styles.countPillText}>
-                  {draftConcerns.length} active
+                  {t('skinModal.activeCount', { count: draftConcerns.length })}
                 </Text>
               </View>
             </View>
@@ -172,7 +185,9 @@ export const SkinProfileModal: React.FC<SkinProfileModalProps> = ({
                   >
                     <View style={styles.concernTextWrap}>
                       <View style={styles.concernTitleRow}>
-                        <Text style={styles.concernTitle}>{option.label}</Text>
+                        <Text style={styles.concernTitle}>
+                          {concernLabel(t, option.key)}
+                        </Text>
                         <View
                           style={[
                             styles.concernTag,
@@ -185,12 +200,12 @@ export const SkinProfileModal: React.FC<SkinProfileModalProps> = ({
                               active && styles.concernTagTextActive,
                             ]}
                           >
-                            {option.tag}
+                            {concernTag(t, option.key)}
                           </Text>
                         </View>
                       </View>
                       <Text style={styles.concernDesc}>
-                        {option.description}
+                        {concernDescription(t, option.key)}
                       </Text>
                     </View>
                     <View
@@ -215,7 +230,7 @@ export const SkinProfileModal: React.FC<SkinProfileModalProps> = ({
             style={styles.applyBtn}
             onPress={handleApply}
           >
-            <Text style={styles.applyBtnText}>Apply & Recalculate</Text>
+            <Text style={styles.applyBtnText}>{t('skinModal.apply')}</Text>
             <Ionicons name="arrow-forward" size={17} color={COLORS.textOnDark} />
           </TouchableOpacity>
         </View>

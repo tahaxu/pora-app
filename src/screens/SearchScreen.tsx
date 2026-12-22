@@ -13,6 +13,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useApp } from '../context/AppContext';
 import { INGREDIENT_DATABASE } from '../data/ingredients';
+import { irritationLabel, useI18n } from '../i18n';
+import { useLocalizedIngredient } from '../i18n/ingredientTranslation';
 import { searchIngredientWithGemini } from '../services/geminiService';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
 import type { IngredientRecord } from '../types/inci';
@@ -22,6 +24,7 @@ const FEATURED_IDS = ['dimethicone', 'isopropyl-myristate', 'niacinamide'];
 
 export const SearchScreen: React.FC = () => {
   const { geminiApiKey, dynamicIngredients, mergeDynamicIngredients } = useApp();
+  const { t, languageName } = useI18n();
 
   const [query, setQuery] = useState('dimethicone');
   const [selectedId, setSelectedId] = useState<string>('dimethicone');
@@ -132,17 +135,32 @@ export const SearchScreen: React.FC = () => {
       setAiError(null);
 
       try {
-        const res = await searchIngredientWithGemini(cleaned, geminiApiKey);
+        const res = await searchIngredientWithGemini(
+          cleaned,
+          geminiApiKey,
+          languageName
+        );
         if (requestSeqRef.current !== seq) return;
 
         if (!res.ok) {
-          setAiError({ queryKey: key, message: res.error });
+          const localizedMsg =
+            res.errorKind === 'auth'
+              ? !geminiApiKey.trim()
+                ? t('errors.aiNotConfigured')
+                : t('errors.aiAuth')
+              : res.errorKind === 'network'
+                ? t('errors.network')
+                : t('errors.aiUnavailable');
+          setAiError({ queryKey: key, message: localizedMsg });
           return;
         }
 
         if (!res.found) {
           setAiResolvedForQuery(null);
-          setAiNotFound({ queryKey: key, reason: res.reason });
+          setAiNotFound({
+            queryKey: key,
+            reason: res.reason || t('search.notFoundBody'),
+          });
           return;
         }
 
@@ -153,8 +171,7 @@ export const SearchScreen: React.FC = () => {
         if (requestSeqRef.current !== seq) return;
         setAiError({
           queryKey: key,
-          message:
-            'Could not reach PoreCheck AI. Check your internet connection and try again.',
+          message: t('errors.aiUnavailable'),
         });
       } finally {
         if (requestSeqRef.current === seq) {
@@ -162,7 +179,7 @@ export const SearchScreen: React.FC = () => {
         }
       }
     },
-    [geminiApiKey, mergeDynamicIngredients]
+    [geminiApiKey, languageName, mergeDynamicIngredients, t]
   );
 
   // Clear stale AI states when query changes.
@@ -196,7 +213,7 @@ export const SearchScreen: React.FC = () => {
     };
   }, [trimmed, trimmedRaw, matches.length, triggerAiLookup]);
 
-  const activeRecord = useMemo<IngredientRecord | null>(() => {
+  const rawActiveRecord = useMemo<IngredientRecord | null>(() => {
     if (aiResolvedForQuery && aiResolvedForQuery.queryKey === trimmed) {
       return aiResolvedForQuery.record;
     }
@@ -204,6 +221,9 @@ export const SearchScreen: React.FC = () => {
     if (inMatches) return inMatches;
     return matches[0] ?? null;
   }, [aiResolvedForQuery, trimmed, matches, selectedId]);
+
+  const { record: activeRecord, translating: isTranslating } =
+    useLocalizedIngredient(rawActiveRecord);
 
   const showAskAiChip = trimmedRaw.length >= 2 && !hasExactLocalMatch;
   const activeNotFound =
@@ -264,7 +284,7 @@ export const SearchScreen: React.FC = () => {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <Text style={styles.headline}>Ingredient Search</Text>
+        <Text style={styles.headline}>{t('search.headline')}</Text>
 
         {/* Search Input Pill */}
         <View style={styles.searchBox}>
@@ -272,7 +292,7 @@ export const SearchScreen: React.FC = () => {
           <TextInput
             value={query}
             onChangeText={(text) => setQuery(text)}
-            placeholder="Search any ingredient (e.g. bakuchiol, gül suyu, retinol)..."
+            placeholder={t('search.placeholder')}
             placeholderTextColor={COLORS.textMuted}
             style={styles.searchInput}
             autoCapitalize="none"
@@ -286,7 +306,7 @@ export const SearchScreen: React.FC = () => {
           />
           {query.length > 0 && (
             <TouchableOpacity
-              accessibilityLabel="Clear search"
+              accessibilityLabel={t('search.clearLabel')}
               onPress={handleClear}
               hitSlop={8}
               style={styles.clearBtn}
@@ -296,7 +316,7 @@ export const SearchScreen: React.FC = () => {
           )}
           {trimmedRaw.length >= 2 && (
             <TouchableOpacity
-              accessibilityLabel="Search with AI"
+              accessibilityLabel={t('search.aiLabel')}
               onPress={() => void triggerAiLookup(trimmedRaw)}
               disabled={isSearchingAi}
               hitSlop={6}
@@ -335,7 +355,7 @@ export const SearchScreen: React.FC = () => {
                   color={COLORS.emeraldText}
                 />
                 <Text style={styles.askAiChipText}>
-                  Ask AI: “{trimmedRaw}”
+                  {t('search.askAi', { query: trimmedRaw })}
                 </Text>
               </TouchableOpacity>
             )}
@@ -365,12 +385,9 @@ export const SearchScreen: React.FC = () => {
           <View style={styles.emptyCard}>
             <ActivityIndicator size="large" color={COLORS.emerald} />
             <Text style={styles.emptyTitle}>
-              Analyzing “{trimmedRaw}” with PoreCheck AI...
+              {t('search.analyzingTitle', { query: trimmedRaw })}
             </Text>
-            <Text style={styles.emptyBody}>
-              Evaluating comedogenicity, fungal acne risk, irritation potential,
-              and clinical benefits.
-            </Text>
+            <Text style={styles.emptyBody}>{t('search.analyzingBody')}</Text>
           </View>
         ) : activeRecord ? (
           <View style={styles.detailsWrap}>
@@ -378,7 +395,7 @@ export const SearchScreen: React.FC = () => {
               <View style={styles.inlineLoadingBanner}>
                 <ActivityIndicator size="small" color={COLORS.emeraldText} />
                 <Text style={styles.inlineLoadingText}>
-                  Asking PoreCheck AI about “{trimmedRaw}”...
+                  {t('search.inlineAsking', { query: trimmedRaw })}
                 </Text>
               </View>
             )}
@@ -388,8 +405,11 @@ export const SearchScreen: React.FC = () => {
                 <View style={styles.summaryTitleCol}>
                   <Text style={styles.inciTitle}>{activeRecord.inciName}</Text>
                   <Text style={styles.inciSubtitle}>
-                    {activeRecord.category} • {activeRecord.comedogenicRating}/5
-                    Comedogenic
+                    {activeRecord.category} •{' '}
+                    {t('metric.comedogenicOutOf5', {
+                      rating: activeRecord.comedogenicRating,
+                    })}
+                    {isTranslating ? ` • ${t('ingredient.translating')}` : ''}
                   </Text>
                 </View>
 
@@ -412,7 +432,9 @@ export const SearchScreen: React.FC = () => {
 
               <View style={styles.metricsRow}>
                 <View style={styles.metricBox}>
-                  <Text style={styles.metricLabel}>COMEDOGENIC</Text>
+                  <Text style={styles.metricLabel}>
+                    {t('metric.comedogenic')}
+                  </Text>
                   <Text
                     style={[
                       styles.metricValue,
@@ -423,15 +445,17 @@ export const SearchScreen: React.FC = () => {
                   >
                     {activeRecord.comedogenicRating}/5{' '}
                     {activeRecord.comedogenicRating === 0
-                      ? 'Non-clogging'
+                      ? t('metric.nonClogging')
                       : activeRecord.comedogenicRating <= 2
-                        ? 'Low risk'
-                        : 'Clogger'}
+                        ? t('metric.lowRisk')
+                        : t('metric.clogger')}
                   </Text>
                 </View>
 
                 <View style={styles.metricBox}>
-                  <Text style={styles.metricLabel}>FUNGAL ACNE</Text>
+                  <Text style={styles.metricLabel}>
+                    {t('metric.fungalAcne')}
+                  </Text>
                   <Text
                     style={[
                       styles.metricValue,
@@ -441,13 +465,15 @@ export const SearchScreen: React.FC = () => {
                     ]}
                   >
                     {activeRecord.fungalAcneTrigger
-                      ? 'Potential Trigger'
-                      : 'Fungal Acne Safe'}
+                      ? t('metric.potentialTrigger')
+                      : t('metric.fungalSafe')}
                   </Text>
                 </View>
 
                 <View style={styles.metricBox}>
-                  <Text style={styles.metricLabel}>IRRITATION</Text>
+                  <Text style={styles.metricLabel}>
+                    {t('metric.irritation')}
+                  </Text>
                   <Text
                     style={[
                       styles.metricValue,
@@ -457,14 +483,18 @@ export const SearchScreen: React.FC = () => {
                       },
                     ]}
                   >
-                    {activeRecord.irritationRisk} Risk
+                    {t('metric.riskLevel', {
+                      risk: irritationLabel(t, activeRecord.irritationRisk),
+                    })}
                   </Text>
                 </View>
               </View>
             </View>
 
             <View style={styles.verdictCard}>
-              <Text style={styles.verdictEyebrow}>QUICK VERDICT (TL;DR)</Text>
+              <Text style={styles.verdictEyebrow}>
+                {t('metric.quickVerdict')}
+              </Text>
               <Text style={styles.verdictText}>
                 {activeRecord.quickVerdict}
               </Text>
@@ -474,7 +504,9 @@ export const SearchScreen: React.FC = () => {
               <View style={styles.infoCard}>
                 <View style={styles.infoHeaderRow}>
                   <Ionicons name="checkmark" size={16} color={COLORS.emerald} />
-                  <Text style={styles.infoHeaderSafe}>BEST FOR</Text>
+                  <Text style={styles.infoHeaderSafe}>
+                    {t('metric.bestFor')}
+                  </Text>
                 </View>
                 <View style={styles.tagsWrap}>
                   {activeRecord.bestFor.map((tag) => (
@@ -494,7 +526,9 @@ export const SearchScreen: React.FC = () => {
                     size={16}
                     color={COLORS.coral}
                   />
-                  <Text style={styles.infoHeaderWarn}>WATCH OUT IF</Text>
+                  <Text style={styles.infoHeaderWarn}>
+                    {t('metric.watchOutIf')}
+                  </Text>
                 </View>
                 <View style={styles.bullets}>
                   {activeRecord.watchOutIf.map((point) => (
@@ -514,7 +548,9 @@ export const SearchScreen: React.FC = () => {
                     size={15}
                     color={COLORS.textSecondary}
                   />
-                  <Text style={styles.infoHeaderNeutral}>KEY BENEFITS</Text>
+                  <Text style={styles.infoHeaderNeutral}>
+                    {t('metric.keyBenefits')}
+                  </Text>
                 </View>
                 <View style={styles.bullets}>
                   {activeRecord.keyBenefits.map((benefit) => (
@@ -534,13 +570,13 @@ export const SearchScreen: React.FC = () => {
               size={30}
               color={COLORS.coral}
             />
-            <Text style={styles.emptyTitle}>AI search unavailable</Text>
+            <Text style={styles.emptyTitle}>{t('search.errorTitle')}</Text>
             <Text style={styles.emptyBody}>{activeError.message}</Text>
             <TouchableOpacity
               style={styles.resetBtn}
               onPress={() => void triggerAiLookup(trimmedRaw)}
             >
-              <Text style={styles.resetBtnText}>Retry with AI</Text>
+              <Text style={styles.resetBtnText}>{t('search.retryAi')}</Text>
             </TouchableOpacity>
           </View>
         ) : activeNotFound ? (
@@ -550,11 +586,11 @@ export const SearchScreen: React.FC = () => {
               size={30}
               color={COLORS.textMuted}
             />
-            <Text style={styles.emptyTitle}>No cosmetic ingredient found</Text>
+            <Text style={styles.emptyTitle}>{t('search.notFoundTitle')}</Text>
             <Text style={styles.emptyBody}>{activeNotFound.reason}</Text>
             <TouchableOpacity style={styles.resetBtn} onPress={handleClear}>
               <Text style={styles.resetBtnText}>
-                Browse popular ingredients
+                {t('search.browsePopular')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -565,18 +601,15 @@ export const SearchScreen: React.FC = () => {
               size={30}
               color={COLORS.emerald}
             />
-            <Text style={styles.emptyTitle}>Search any ingredient</Text>
-            <Text style={styles.emptyBody}>
-              Type any skincare or cosmetic ingredient in English or Turkish
-              (e.g. “bakuchiol”, “tranexamic acid”, “çay ağacı yağı”).
-            </Text>
+            <Text style={styles.emptyTitle}>{t('search.emptyTitle')}</Text>
+            <Text style={styles.emptyBody}>{t('search.emptyBody')}</Text>
             {trimmedRaw.length >= 2 && (
               <TouchableOpacity
                 style={styles.resetBtn}
                 onPress={() => void triggerAiLookup(trimmedRaw)}
               >
                 <Text style={styles.resetBtnText}>
-                  Analyze “{trimmedRaw}” with AI
+                  {t('search.analyzeWithAi', { query: trimmedRaw })}
                 </Text>
               </TouchableOpacity>
             )}

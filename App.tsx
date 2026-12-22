@@ -8,6 +8,7 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { FloatingTabBar } from './src/components/FloatingTabBar';
 import { AppProvider, useApp } from './src/context/AppContext';
+import { LanguageProvider } from './src/i18n';
 import type { MainTabParamList, RootStackParamList } from './src/navigation/types';
 import { OnboardingConcernsScreen } from './src/screens/OnboardingConcernsScreen';
 import { OnboardingSkinTypeScreen } from './src/screens/OnboardingSkinTypeScreen';
@@ -92,9 +93,11 @@ function AppNavigator() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <AppProvider>
-        <AppNavigator />
-      </AppProvider>
+      <LanguageProvider>
+        <AppProvider>
+          <AppNavigator />
+        </AppProvider>
+      </LanguageProvider>
     </SafeAreaProvider>
   );
 }

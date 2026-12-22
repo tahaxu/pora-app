@@ -14,6 +14,7 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useApp } from '../context/AppContext';
+import { categoryLabel, localizeScannedAt, useI18n } from '../i18n';
 import type { MainTabParamList, RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
 import { analyzeIngredients } from '../utils/analyzer';
@@ -27,6 +28,7 @@ type ShelfFilter = 'all' | 'attention' | 'safe';
 
 export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
   const { shelf, profile, dynamicIngredients } = useApp();
+  const { t } = useI18n();
   const [filter, setFilter] = useState<ShelfFilter>('all');
 
   const evaluatedItems = useMemo(() => {
@@ -68,11 +70,12 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
       >
         {/* Header */}
         <View style={styles.headerRow}>
-          <Text style={styles.headline}>My Shelf</Text>
+          <Text style={styles.headline}>{t('shelf.headline')}</Text>
           <View style={styles.countPill}>
             <Text style={styles.countPillText}>
-              {evaluatedItems.length}{' '}
-              {evaluatedItems.length === 1 ? 'product' : 'products'}
+              {evaluatedItems.length === 1
+                ? t('shelf.productOne', { count: evaluatedItems.length })
+                : t('shelf.productMany', { count: evaluatedItems.length })}
             </Text>
           </View>
         </View>
@@ -80,8 +83,14 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
         {/* Summary Banner */}
         <View style={styles.summaryBanner}>
           <Text style={styles.summaryText}>
-            {safeCount} of {evaluatedItems.length} products are safe •{' '}
-            <Text style={styles.summaryWarn}>{swapCount} need a swap</Text>
+            {t('shelf.summarySafe', {
+              safe: safeCount,
+              total: evaluatedItems.length,
+            })}{' '}
+            •{' '}
+            <Text style={styles.summaryWarn}>
+              {t('shelf.summarySwap', { swap: swapCount })}
+            </Text>
           </Text>
           <View style={styles.progressTrack}>
             {safeCount > 0 && (
@@ -107,9 +116,18 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
         <View style={styles.filterTrack}>
           {(
             [
-              { key: 'all', label: `All (${evaluatedItems.length})` },
-              { key: 'attention', label: `Needs attention (${swapCount})` },
-              { key: 'safe', label: `Safe (${safeCount})` },
+              {
+                key: 'all',
+                label: t('shelf.filterAll', { count: evaluatedItems.length }),
+              },
+              {
+                key: 'attention',
+                label: t('shelf.filterAttention', { count: swapCount }),
+              },
+              {
+                key: 'safe',
+                label: t('shelf.filterSafe', { count: safeCount }),
+              },
             ] as { key: ShelfFilter; label: string }[]
           ).map((tab) => {
             const active = filter === tab.key;
@@ -241,9 +259,13 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                     </Text>
                     <View style={styles.metaRow}>
                       <View style={styles.categoryTag}>
-                        <Text style={styles.categoryText}>{item.category}</Text>
+                        <Text style={styles.categoryText}>
+                          {categoryLabel(t, item.category)}
+                        </Text>
                       </View>
-                      <Text style={styles.timeText}>{item.scannedAtLabel}</Text>
+                      <Text style={styles.timeText}>
+                        {localizeScannedAt(t, item.scannedAtLabel)}
+                      </Text>
                     </View>
                   </View>
 
@@ -264,10 +286,14 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                             : styles.statusTextSafe,
                         ]}
                       >
-                        {needsSwap ? 'Swap Recommended' : 'Skin Safe'}
+                        {needsSwap
+                          ? t('shelf.statusSwap')
+                          : t('shelf.statusSafe')}
                       </Text>
                     </View>
-                    <Text style={styles.viewScanText}>View scan →</Text>
+                    <Text style={styles.viewScanText}>
+                      {t('shelf.viewScan')}
+                    </Text>
                   </View>
                 </TouchableOpacity>
               );
@@ -280,16 +306,13 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
               size={28}
               color={COLORS.textMuted}
             />
-            <Text style={styles.emptyTitle}>No products in this filter</Text>
-            <Text style={styles.emptyBody}>
-              Scan a new skincare label to see it scored and tracked on your
-              shelf automatically.
-            </Text>
+            <Text style={styles.emptyTitle}>{t('shelf.emptyTitle')}</Text>
+            <Text style={styles.emptyBody}>{t('shelf.emptyBody')}</Text>
             <TouchableOpacity
               style={styles.emptyBtn}
               onPress={() => navigation.navigate('Scan')}
             >
-              <Text style={styles.emptyBtnText}>Go to Scan</Text>
+              <Text style={styles.emptyBtnText}>{t('shelf.goToScan')}</Text>
             </TouchableOpacity>
           </View>
         )}

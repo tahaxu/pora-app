@@ -15,9 +15,15 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useApp } from '../context/AppContext';
+import {
+  SUPPORTED_LANGUAGES,
+  concernLabel,
+  getLanguageMeta,
+  skinTypeLabel,
+  useI18n,
+} from '../i18n';
 import type { MainTabParamList, RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
-import { SKIN_CONCERN_LABELS, SKIN_TYPE_LABELS } from '../types/inci';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Profile'>,
@@ -32,28 +38,36 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
     restorePurchases,
     resetOnboarding,
   } = useApp();
+  const { t, language, setLanguage } = useI18n();
+  const currentLangMeta = getLanguageMeta(language);
 
   const [infoModal, setInfoModal] = useState<{
     title: string;
     body: string;
   } | null>(null);
+  const [languageModalVisible, setLanguageModalVisible] = useState(false);
   const [rateModalVisible, setRateModalVisible] = useState(false);
   const [rating, setRating] = useState(5);
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
 
+  const localizedPlan =
+    proPlan === 'yearly'
+      ? t('paywall.yearly.title')
+      : proPlan === 'monthly'
+        ? t('paywall.monthly.title')
+        : t('paywall.weekly.title');
+
   const proSubtitle = isPro
     ? proPlan === 'yearly'
-      ? 'Free trial active • Yearly'
-      : `Active • ${proPlan.charAt(0).toUpperCase() + proPlan.slice(1)} plan`
-    : 'Free preview • Upgrade anytime';
+      ? t('profile.proActiveYearly')
+      : t('profile.proActivePlan', { plan: localizedPlan })
+    : t('profile.proFree');
 
   const handleRestore = () => {
     const found = restorePurchases();
     setInfoModal({
-      title: 'Restore Purchases',
-      body: found
-        ? 'Your PoreCheck Pro membership is active on this device.'
-        : 'No previous subscription was found in this local preview build.',
+      title: t('profile.restoreTitle'),
+      body: found ? t('profile.restoreActive') : t('profile.restoreNone'),
     });
   };
 
@@ -80,16 +94,16 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
       >
         {/* Header */}
         <View style={styles.headerRow}>
-          <Text style={styles.headline}>Profile</Text>
-          <Text style={styles.passportLabel}>Skin Passport</Text>
+          <Text style={styles.headline}>{t('profile.headline')}</Text>
+          <Text style={styles.passportLabel}>{t('profile.passport')}</Text>
         </View>
 
         {/* Skin Type Card */}
         <View style={styles.card}>
           <View style={styles.cardTextCol}>
-            <Text style={styles.eyebrow}>SKIN TYPE</Text>
+            <Text style={styles.eyebrow}>{t('profile.skinTypeEyebrow')}</Text>
             <Text style={styles.cardValue}>
-              {SKIN_TYPE_LABELS[profile.skinType]}
+              {skinTypeLabel(t, profile.skinType)}
             </Text>
           </View>
           <TouchableOpacity
@@ -99,26 +113,28 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             }
             style={styles.editPill}
           >
-            <Text style={styles.editPillText}>Edit</Text>
+            <Text style={styles.editPillText}>{t('common.edit')}</Text>
           </TouchableOpacity>
         </View>
 
         {/* Concerns Card */}
         <View style={styles.card}>
           <View style={styles.cardTextCol}>
-            <Text style={styles.eyebrow}>CONCERNS</Text>
+            <Text style={styles.eyebrow}>{t('profile.concernsEyebrow')}</Text>
             {profile.concerns.length > 0 ? (
               <View style={styles.concernsWrap}>
                 {profile.concerns.map((concern) => (
                   <View key={concern} style={styles.concernPill}>
                     <Text style={styles.concernPillText}>
-                      {SKIN_CONCERN_LABELS[concern]}
+                      {concernLabel(t, concern)}
                     </Text>
                   </View>
                 ))}
               </View>
             ) : (
-              <Text style={styles.emptyConcerns}>No active trigger filters</Text>
+              <Text style={styles.emptyConcerns}>
+                {t('profile.noConcerns')}
+              </Text>
             )}
           </View>
           <TouchableOpacity
@@ -128,7 +144,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             }
             style={styles.editPill}
           >
-            <Text style={styles.editPillText}>Edit</Text>
+            <Text style={styles.editPillText}>{t('common.edit')}</Text>
           </TouchableOpacity>
         </View>
 
@@ -141,7 +157,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
                 size={18}
                 color={COLORS.emeraldGlow}
               />
-              <Text style={styles.proTitle}>PoreCheck Pro</Text>
+              <Text style={styles.proTitle}>{t('profile.proTitle')}</Text>
             </View>
             <Text style={styles.proSubtitle}>{proSubtitle}</Text>
           </View>
@@ -151,7 +167,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             style={styles.manageBtn}
           >
             <Text style={styles.manageBtnText}>
-              {isPro ? 'Manage' : 'Upgrade'}
+              {isPro ? t('profile.manage') : t('profile.upgrade')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -159,14 +175,21 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
         {/* Settings List Card */}
         <View style={styles.settingsCard}>
           <SettingsRow
+            icon="globe-outline"
+            label={t('profile.language')}
+            value={`${currentLangMeta.flag} ${currentLangMeta.nativeName}`}
+            onPress={() => setLanguageModalVisible(true)}
+          />
+          <View style={styles.rowDivider} />
+          <SettingsRow
             icon="refresh-outline"
-            label="Restore purchases"
+            label={t('profile.restore')}
             onPress={handleRestore}
           />
           <View style={styles.rowDivider} />
           <SettingsRow
             icon="star-outline"
-            label="Rate the app"
+            label={t('profile.rate')}
             onPress={() => {
               setRatingSubmitted(false);
               setRateModalVisible(true);
@@ -175,37 +198,106 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           <View style={styles.rowDivider} />
           <SettingsRow
             icon="shield-checkmark-outline"
-            label="Privacy and Terms"
+            label={t('profile.privacy')}
             onPress={() =>
               setInfoModal({
-                title: 'Privacy and Terms',
-                body: 'PoreCheck stores your skin profile and shelf history locally on your device. Camera images are processed for ingredient reading and product lookup only.',
+                title: t('profile.privacy'),
+                body: t('profile.privacyBody'),
               })
             }
           />
           <View style={styles.rowDivider} />
           <SettingsRow
             icon="warning-outline"
-            label="Medical disclaimer"
+            label={t('profile.medical')}
             onPress={() =>
               setInfoModal({
-                title: 'Medical Disclaimer',
-                body: 'PoreCheck provides cosmetic ingredient reference scores for educational purposes only. It is not medical advice, diagnosis, or treatment. Always consult a qualified dermatologist for persistent skin conditions.',
+                title: t('profile.medicalTitle'),
+                body: t('profile.medicalBody'),
               })
             }
           />
           <View style={styles.rowDivider} />
           <SettingsRow
             icon="play-circle-outline"
-            label="Replay onboarding"
+            label={t('profile.replay')}
             onPress={handleReplayOnboarding}
           />
         </View>
 
-        <Text style={styles.versionFooter}>
-          PoreCheck v1.0 • No account needed
-        </Text>
+        <Text style={styles.versionFooter}>{t('profile.footer')}</Text>
       </ScrollView>
+
+      {/* Language Selector Modal */}
+      <Modal
+        visible={languageModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setLanguageModalVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setLanguageModalVisible(false)}
+        >
+          <Pressable style={styles.langModalCard} onPress={() => undefined}>
+            <Text style={styles.modalTitle}>
+              {t('profile.languageModalTitle')}
+            </Text>
+            <Text style={styles.modalBody}>
+              {t('profile.languageModalSubtitle')}
+            </Text>
+            <ScrollView
+              style={styles.langScroll}
+              showsVerticalScrollIndicator={false}
+            >
+              {SUPPORTED_LANGUAGES.map((item) => {
+                const active = item.code === language;
+                return (
+                  <TouchableOpacity
+                    key={item.code}
+                    activeOpacity={0.78}
+                    onPress={() => {
+                      setLanguage(item.code);
+                      setLanguageModalVisible(false);
+                    }}
+                    style={[styles.langRow, active && styles.langRowActive]}
+                  >
+                    <Text style={styles.langFlag}>{item.flag}</Text>
+                    <View style={styles.langNameCol}>
+                      <Text
+                        style={[
+                          styles.langNative,
+                          active && styles.langNativeActive,
+                        ]}
+                      >
+                        {item.nativeName}
+                      </Text>
+                      {item.englishName !== item.nativeName && (
+                        <Text style={styles.langEnglish}>
+                          {item.englishName}
+                        </Text>
+                      )}
+                    </View>
+                    {active && (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={20}
+                        color={COLORS.emerald}
+                      />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+            <TouchableOpacity
+              style={styles.modalBtn}
+              onPress={() => setLanguageModalVisible(false)}
+            >
+              <Text style={styles.modalBtnText}>{t('common.close')}</Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Info Modal */}
       <Modal
@@ -225,7 +317,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
               style={styles.modalBtn}
               onPress={() => setInfoModal(null)}
             >
-              <Text style={styles.modalBtnText}>Close</Text>
+              <Text style={styles.modalBtnText}>{t('common.close')}</Text>
             </TouchableOpacity>
           </Pressable>
         </Pressable>
@@ -243,16 +335,15 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           onPress={() => setRateModalVisible(false)}
         >
           <Pressable style={styles.modalCard} onPress={() => undefined}>
-            <Text style={styles.modalTitle}>Enjoying PoreCheck?</Text>
+            <Text style={styles.modalTitle}>{t('profile.rateTitle')}</Text>
             {ratingSubmitted ? (
               <Text style={styles.modalBody}>
-                Thank you for rating PoreCheck {rating}/5! Your feedback helps
-                us grow our clinical INCI dictionary.
+                {t('profile.rateThanks', { rating })}
               </Text>
             ) : (
               <>
                 <Text style={styles.modalBody}>
-                  Tap a star to leave a quick rating for this preview build.
+                  {t('profile.ratePrompt')}
                 </Text>
                 <View style={styles.starsRow}>
                   {[1, 2, 3, 4, 5].map((star) => (
@@ -282,7 +373,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
               }}
             >
               <Text style={styles.modalBtnText}>
-                {ratingSubmitted ? 'Done' : 'Submit Rating'}
+                {ratingSubmitted ? t('common.done') : t('profile.rateSubmit')}
               </Text>
             </TouchableOpacity>
           </Pressable>
@@ -295,8 +386,9 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
 const SettingsRow: React.FC<{
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
+  value?: string;
   onPress: () => void;
-}> = ({ icon, label, onPress }) => (
+}> = ({ icon, label, value, onPress }) => (
   <TouchableOpacity
     activeOpacity={0.78}
     onPress={onPress}
@@ -306,6 +398,7 @@ const SettingsRow: React.FC<{
     <View style={styles.settingsTextCol}>
       <Text style={styles.settingsLabel}>{label}</Text>
     </View>
+    {value ? <Text style={styles.settingsValue}>{value}</Text> : null}
     <Ionicons name="chevron-forward" size={17} color={COLORS.textMuted} />
   </TouchableOpacity>
 );
@@ -464,6 +557,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.textPrimary,
   },
+  settingsValue: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: COLORS.emeraldText,
+  },
   rowDivider: {
     height: 1,
     backgroundColor: COLORS.borderSubtle,
@@ -487,6 +585,45 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.xl,
     padding: SPACING.xl,
     gap: SPACING.md,
+  },
+  langModalCard: {
+    backgroundColor: COLORS.cardWhite,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.xl,
+    gap: SPACING.sm,
+    maxHeight: '80%',
+  },
+  langScroll: {
+    marginVertical: SPACING.xs,
+  },
+  langRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    paddingVertical: 11,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.md,
+  },
+  langRowActive: {
+    backgroundColor: COLORS.emeraldSoft,
+  },
+  langFlag: {
+    fontSize: 22,
+  },
+  langNameCol: {
+    flex: 1,
+  },
+  langNative: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+  },
+  langNativeActive: {
+    color: COLORS.emeraldText,
+  },
+  langEnglish: {
+    fontSize: 12,
+    color: COLORS.textMuted,
   },
   modalTitle: {
     fontSize: 18,

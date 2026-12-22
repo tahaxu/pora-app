@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { irritationLabel, useI18n } from '../i18n';
+import { useLocalizedIngredient } from '../i18n/ingredientTranslation';
 import { COLORS, RADIUS, SERIF_FONT, SPACING } from '../theme/theme';
 import type { AnalyzedIngredient } from '../types/inci';
 
@@ -25,7 +27,10 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
   onClose,
 }) => {
   const insets = useSafeAreaInsets();
-  const record = ingredient?.record ?? null;
+  const { t } = useI18n();
+  const { record, translating } = useLocalizedIngredient(
+    visible ? ingredient?.record ?? null : null
+  );
 
   const isDanger =
     ingredient?.status === 'pore_clogger' || ingredient?.status === 'irritant';
@@ -76,7 +81,7 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
             <>
               <View style={styles.headerRow}>
                 <View style={styles.headerTitleWrap}>
-                  <Text style={styles.eyebrow}>INGREDIENT PROFILE</Text>
+                  <Text style={styles.eyebrow}>{t('ingredient.eyebrow')}</Text>
                   <Text style={styles.title} numberOfLines={2}>
                     {ingredient.displayName}
                   </Text>
@@ -93,11 +98,11 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                     ]}
                   >
                     <Text style={[styles.scorePillText, { color: scorePillText }]}>
-                      {record ? `${record.safetyScore}/100` : 'Pending'}
+                      {record ? `${record.safetyScore}/100` : t('ingredient.pending')}
                     </Text>
                   </View>
                   <TouchableOpacity
-                    accessibilityLabel="Close ingredient details"
+                    accessibilityLabel={t('ingredient.closeLabel')}
                     onPress={onClose}
                     style={styles.closeBtn}
                     hitSlop={8}
@@ -115,12 +120,18 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                 {record ? (
                   <>
                     <Text style={styles.subtitle}>
-                      {record.category} • {record.comedogenicRating}/5 Comedogenic
+                      {record.category} •{' '}
+                      {t('metric.comedogenicOutOf5', {
+                        rating: record.comedogenicRating,
+                      })}
+                      {translating ? ` • ${t('ingredient.translating')}` : ''}
                     </Text>
 
                     <View style={styles.metricsRow}>
                       <View style={styles.metricBox}>
-                        <Text style={styles.metricLabel}>COMEDOGENIC</Text>
+                        <Text style={styles.metricLabel}>
+                          {t('metric.comedogenic')}
+                        </Text>
                         <Text
                           style={[
                             styles.metricValue,
@@ -131,15 +142,17 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                         >
                           {record.comedogenicRating}/5{' '}
                           {record.comedogenicRating === 0
-                            ? 'Non-clogging'
+                            ? t('metric.nonClogging')
                             : record.comedogenicRating <= 2
-                              ? 'Low risk'
-                              : 'Clogger'}
+                              ? t('metric.lowRisk')
+                              : t('metric.clogger')}
                         </Text>
                       </View>
 
                       <View style={styles.metricBox}>
-                        <Text style={styles.metricLabel}>FUNGAL ACNE</Text>
+                        <Text style={styles.metricLabel}>
+                          {t('metric.fungalAcne')}
+                        </Text>
                         <Text
                           style={[
                             styles.metricValue,
@@ -149,13 +162,15 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                           ]}
                         >
                           {record.fungalAcneTrigger
-                            ? 'Potential Trigger'
-                            : 'Fungal Acne Safe'}
+                            ? t('metric.potentialTrigger')
+                            : t('metric.fungalSafe')}
                         </Text>
                       </View>
 
                       <View style={styles.metricBox}>
-                        <Text style={styles.metricLabel}>IRRITATION</Text>
+                        <Text style={styles.metricLabel}>
+                          {t('metric.irritation')}
+                        </Text>
                         <Text
                           style={[
                             styles.metricValue,
@@ -165,14 +180,16 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                             },
                           ]}
                         >
-                          {record.irritationRisk} Risk
+                          {t('metric.riskLevel', {
+                            risk: irritationLabel(t, record.irritationRisk),
+                          })}
                         </Text>
                       </View>
                     </View>
 
                     <View style={styles.verdictCard}>
                       <Text style={styles.verdictEyebrow}>
-                        QUICK VERDICT (TL;DR)
+                        {t('metric.quickVerdict')}
                       </Text>
                       <Text style={styles.verdictText}>{record.quickVerdict}</Text>
                     </View>
@@ -185,7 +202,9 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                             size={15}
                             color={COLORS.emerald}
                           />
-                          <Text style={styles.cardHeaderSafe}>BEST FOR</Text>
+                          <Text style={styles.cardHeaderSafe}>
+                            {t('metric.bestFor')}
+                          </Text>
                         </View>
                         <View style={styles.chipsWrap}>
                           {record.bestFor.map((item) => (
@@ -205,7 +224,9 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                             size={15}
                             color={COLORS.coral}
                           />
-                          <Text style={styles.cardHeaderWarn}>WATCH OUT IF</Text>
+                          <Text style={styles.cardHeaderWarn}>
+                            {t('metric.watchOutIf')}
+                          </Text>
                         </View>
                         <View style={styles.bulletList}>
                           {record.watchOutIf.map((item) => (
@@ -227,7 +248,7 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                             color={COLORS.textSecondary}
                           />
                           <Text style={styles.cardHeaderNeutral}>
-                            KEY BENEFITS
+                            {t('metric.keyBenefits')}
                           </Text>
                         </View>
                         <View style={styles.bulletList}>
@@ -251,12 +272,12 @@ export const IngredientDetailModal: React.FC<IngredientDetailModalProps> = ({
                       />
                     </View>
                     <Text style={styles.unlistedTitle}>
-                      Ingredient Details Unavailable
+                      {t('ingredient.unavailableTitle')}
                     </Text>
                     <Text style={styles.unlistedBody}>
-                      Detailed clinical data for “{ingredient.displayName}” is
-                      not loaded yet. Re-analyze the product with an active
-                      connection to score it dynamically with PoreCheck AI.
+                      {t('ingredient.unavailableBody', {
+                        name: ingredient.displayName,
+                      })}
                     </Text>
                   </View>
                 )}

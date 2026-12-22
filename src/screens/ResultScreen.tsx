@@ -15,13 +15,16 @@ import { IngredientDetailModal } from '../components/IngredientDetailModal';
 import { ScoreRing } from '../components/ScoreRing';
 import { SkinProfileModal } from '../components/SkinProfileModal';
 import { useApp } from '../context/AppContext';
+import {
+  categoryLabel,
+  concernLabel,
+  skinTypeLabel,
+  useI18n,
+} from '../i18n';
+import { useLocalizedIngredients } from '../i18n/ingredientTranslation';
 import type { RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SHADOW, SPACING } from '../theme/theme';
-import {
-  SKIN_CONCERN_LABELS,
-  SKIN_TYPE_LABELS,
-  type AnalyzedIngredient,
-} from '../types/inci';
+import type { AnalyzedIngredient } from '../types/inci';
 import { analyzeIngredients, normalizeIngredientKey } from '../utils/analyzer';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Result'>;
@@ -48,6 +51,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
     removeFromShelf,
     findShelfItem,
   } = useApp();
+  const { t } = useI18n();
 
   const [selectedIngredient, setSelectedIngredient] =
     useState<AnalyzedIngredient | null>(null);
@@ -87,6 +91,15 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         extraRecords: mergedExtraRecords,
       }),
     [productName, productMeta, rawIngredients, profile, mergedExtraRecords]
+  );
+
+  // Localize clinical explanations for watch-out cards in the active language.
+  const watchOutSourceRecords = useMemo(
+    () => result.watchOut.map((item) => item.record),
+    [result.watchOut]
+  );
+  const { records: localizedWatchOutRecords } = useLocalizedIngredients(
+    watchOutSourceRecords
   );
 
   const displayBrand = brand || savedEntry?.brand;
@@ -134,16 +147,33 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
             icon: 'checkmark-circle-outline' as const,
           };
 
+  const verdictLabelText =
+    result.verdictTone === 'danger'
+      ? t('result.verdictDanger')
+      : result.verdictTone === 'warning'
+        ? t('result.verdictWarning')
+        : t('result.verdictSafe');
+
+  const getBadgeLabel = (item: AnalyzedIngredient) => {
+    if (item.status === 'pore_clogger' && item.record) {
+      return t('result.badgeClogger', { rating: item.record.comedogenicRating });
+    }
+    if (item.status === 'fungal_trigger') return t('result.badgeFungal');
+    if (item.status === 'irritant') return t('result.badgeIrritant');
+    if (item.status === 'safe') return t('result.badgeSafe');
+    return t('result.badgePending');
+  };
+
   const warningSegmentCount = result.fungalTriggerCount + result.irritantCount;
 
   const profileChipLabels = [
-    SKIN_TYPE_LABELS[profile.skinType],
-    ...profile.concerns.map((c) => SKIN_CONCERN_LABELS[c]),
+    skinTypeLabel(t, profile.skinType),
+    ...profile.concerns.map((c) => concernLabel(t, c)),
   ];
 
   const badgeLabelText = displayOfficialImg
-    ? 'Official product photo'
-    : 'Captured photo';
+    ? t('result.officialPhoto')
+    : t('result.capturedPhoto');
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
@@ -152,7 +182,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
       {/* Top Bar */}
       <View style={styles.topBar}>
         <TouchableOpacity
-          accessibilityLabel="Go back"
+          accessibilityLabel={t('common.back')}
           activeOpacity={0.82}
           onPress={() => navigation.goBack()}
           style={styles.iconCircleBtn}
@@ -167,15 +197,18 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
               : result.productName}
           </Text>
           <Text style={styles.topSubtitle} numberOfLines={1}>
-            {result.totalCount}{' '}
-            {result.totalCount === 1 ? 'ingredient' : 'ingredients'} • Scanned
-            just now
+            {t('result.scannedJustNow', {
+              count:
+                result.totalCount === 1
+                  ? t('result.ingredientOne', { count: result.totalCount })
+                  : t('result.ingredientMany', { count: result.totalCount }),
+            })}
           </Text>
         </View>
 
         <TouchableOpacity
           accessibilityLabel={
-            savedEntry ? 'Remove from My Shelf' : 'Save to My Shelf'
+            savedEntry ? t('result.removeLabel') : t('result.saveLabel')
           }
           activeOpacity={0.82}
           onPress={handleToggleShelf}
@@ -225,7 +258,9 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
 
             <View style={styles.photoMetaCol}>
               <Text style={styles.photoEyebrow}>
-                {displayBrand ? displayBrand.toUpperCase() : 'SCANNED PRODUCT'}
+                {displayBrand
+                  ? displayBrand.toUpperCase()
+                  : t('result.scannedProduct')}
               </Text>
               <Text style={styles.photoTitle} numberOfLines={2}>
                 {result.productName}
@@ -246,7 +281,9 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
                   </View>
                 )}
                 {category ? (
-                  <Text style={styles.photoCategoryText}>{category}</Text>
+                  <Text style={styles.photoCategoryText}>
+                    {categoryLabel(t, category)}
+                  </Text>
                 ) : null}
               </View>
             </View>
@@ -279,16 +316,14 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
                     { color: verdictBadgeColors.text },
                   ]}
                 >
-                  {result.verdictLabel}
+                  {verdictLabelText}
                 </Text>
               </View>
 
               <Text style={styles.heroDesc}>
-                Tailored for{' '}
-                <Text style={styles.heroDescStrong}>
-                  {SKIN_TYPE_LABELS[profile.skinType]}
-                </Text>{' '}
-                skin & active triggers:
+                {t('result.tailoredFor', {
+                  skinType: skinTypeLabel(t, profile.skinType),
+                })}
               </Text>
 
               <TouchableOpacity
@@ -307,7 +342,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
                     size={10}
                     color={COLORS.emeraldGlow}
                   />
-                  <Text style={styles.editChipText}>Edit</Text>
+                  <Text style={styles.editChipText}>{t('common.edit')}</Text>
                 </View>
               </TouchableOpacity>
             </View>
@@ -355,23 +390,33 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
           {/* Breakdown legend (NO Unlisted item) */}
           <View style={styles.legendRow}>
             <Text style={[styles.legendItem, { color: '#F79A84' }]}>
-              • {result.poreCloggerCount}{' '}
-              {result.poreCloggerCount === 1 ? 'Pore Clogger' : 'Pore Cloggers'}
+              •{' '}
+              {result.poreCloggerCount === 1
+                ? t('result.poreCloggerOne', { count: result.poreCloggerCount })
+                : t('result.poreCloggerMany', {
+                    count: result.poreCloggerCount,
+                  })}
             </Text>
             <Text style={[styles.legendItem, { color: '#F5C47B' }]}>
-              • {result.fungalTriggerCount}{' '}
+              •{' '}
               {result.fungalTriggerCount === 1
-                ? 'Fungal Trigger'
-                : 'Fungal Triggers'}
+                ? t('result.fungalTriggerOne', {
+                    count: result.fungalTriggerCount,
+                  })
+                : t('result.fungalTriggerMany', {
+                    count: result.fungalTriggerCount,
+                  })}
             </Text>
             {result.irritantCount > 0 && (
               <Text style={[styles.legendItem, { color: '#F7B48A' }]}>
-                • {result.irritantCount}{' '}
-                {result.irritantCount === 1 ? 'Irritant' : 'Irritants'}
+                •{' '}
+                {result.irritantCount === 1
+                  ? t('result.irritantOne', { count: result.irritantCount })
+                  : t('result.irritantMany', { count: result.irritantCount })}
               </Text>
             )}
             <Text style={[styles.legendItem, { color: '#7EE2BC' }]}>
-              • {result.safeCount} Safe
+              • {t('result.safeCount', { count: result.safeCount })}
             </Text>
           </View>
         </View>
@@ -379,10 +424,10 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         {/* Watch Out Section */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>
-            Watch out ({result.watchOut.length})
+            {t('result.watchOutTitle', { count: result.watchOut.length })}
           </Text>
           {result.watchOut.length > 0 && (
-            <Text style={styles.tapHint}>Tap card to inspect →</Text>
+            <Text style={styles.tapHint}>{t('result.tapInspect')}</Text>
           )}
         </View>
 
@@ -391,6 +436,8 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
             {result.watchOut.map((item, idx) => {
               const isPoreOrIrritant =
                 item.status === 'pore_clogger' || item.status === 'irritant';
+              const localizedReason =
+                localizedWatchOutRecords[idx]?.whyItAffectsYou || item.reason;
               return (
                 <TouchableOpacity
                   key={`${item.rawName}-${idx}`}
@@ -429,15 +476,15 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
                           },
                         ]}
                       >
-                        {item.badgeLabel}
+                        {getBadgeLabel(item)}
                       </Text>
                     </View>
                   </View>
                   <Text style={styles.watchOutReason}>
                     <Text style={styles.watchOutReasonLabel}>
-                      Why it affects you:{' '}
+                      {t('result.whyAffectsYou')}
                     </Text>
-                    {item.reason}
+                    {localizedReason}
                   </Text>
                 </TouchableOpacity>
               );
@@ -452,11 +499,10 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
             />
             <View style={styles.allClearTextWrap}>
               <Text style={styles.allClearTitle}>
-                No triggers detected for your profile
+                {t('result.allClearTitle')}
               </Text>
               <Text style={styles.allClearBody}>
-                None of the ingredients match your active pore-clogging, fungal
-                acne, or irritation filters.
+                {t('result.allClearBody')}
               </Text>
             </View>
           </View>
@@ -464,9 +510,11 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
 
         {/* Safe Section */}
         <View style={[styles.sectionHeaderRow, styles.sectionGap]}>
-          <Text style={styles.sectionTitle}>Safe ({result.safe.length})</Text>
+          <Text style={styles.sectionTitle}>
+            {t('result.safeTitle', { count: result.safe.length })}
+          </Text>
           {result.safe.length > 0 && (
-            <Text style={styles.tapHintMuted}>Tap any chip</Text>
+            <Text style={styles.tapHintMuted}>{t('result.tapChip')}</Text>
           )}
         </View>
 
@@ -485,9 +533,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
             ))}
           </View>
         ) : (
-          <Text style={styles.emptySectionText}>
-            No safe ingredients in this list.
-          </Text>
+          <Text style={styles.emptySectionText}>{t('result.emptySafe')}</Text>
         )}
 
         {/* Bottom Actions */}
@@ -497,12 +543,10 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
           style={styles.scanAgainBtn}
         >
           <Ionicons name="scan-outline" size={18} color={COLORS.textOnDark} />
-          <Text style={styles.scanAgainText}>Scan Another Product</Text>
+          <Text style={styles.scanAgainText}>{t('result.scanAnother')}</Text>
         </TouchableOpacity>
 
-        <Text style={styles.disclaimerText}>
-          PoreCheck clinical reference • Not medical advice.
-        </Text>
+        <Text style={styles.disclaimerText}>{t('result.disclaimer')}</Text>
       </ScrollView>
 
       <IngredientDetailModal

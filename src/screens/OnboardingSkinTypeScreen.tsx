@@ -11,6 +11,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useApp } from '../context/AppContext';
+import {
+  skinTypeLabel,
+  skinTypeSubtitle,
+  skinTypeTag,
+  useI18n,
+} from '../i18n';
 import type { RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
 import { SKIN_TYPE_OPTIONS, type SkinType } from '../types/inci';
@@ -30,6 +36,7 @@ export const OnboardingSkinTypeScreen: React.FC<Props> = ({
 }) => {
   const mode = route.params?.mode ?? 'onboarding';
   const { profile, setProfile } = useApp();
+  const { t } = useI18n();
   const [selected, setSelected] = useState<SkinType>(profile.skinType);
 
   const handleContinue = () => {
@@ -51,7 +58,7 @@ export const OnboardingSkinTypeScreen: React.FC<Props> = ({
         {/* Top Progress Header */}
         <View style={styles.header}>
           <TouchableOpacity
-            accessibilityLabel="Go back"
+            accessibilityLabel={t('common.back')}
             activeOpacity={0.82}
             onPress={() => navigation.goBack()}
             style={styles.backBtn}
@@ -62,10 +69,12 @@ export const OnboardingSkinTypeScreen: React.FC<Props> = ({
           <View style={styles.progressCol}>
             <View style={styles.progressLabels}>
               <Text style={styles.stepText}>
-                {mode === 'edit' ? 'Edit Skin Type' : 'Step 1 of 2'}
+                {mode === 'edit'
+                  ? t('onboarding.skinType.stepEdit')
+                  : t('onboarding.skinType.step')}
               </Text>
               <Text style={styles.percentText}>
-                {mode === 'edit' ? 'Skin Passport' : '50%'}
+                {mode === 'edit' ? t('onboarding.skinType.passport') : '50%'}
               </Text>
             </View>
             {mode !== 'edit' && (
@@ -81,7 +90,7 @@ export const OnboardingSkinTypeScreen: React.FC<Props> = ({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          <Text style={styles.title}>What’s your skin type?</Text>
+          <Text style={styles.title}>{t('onboarding.skinType.title')}</Text>
 
           {/* 2-Hour Wash Test Card */}
           <View style={styles.tipCard}>
@@ -89,9 +98,11 @@ export const OnboardingSkinTypeScreen: React.FC<Props> = ({
               <Ionicons name="time-outline" size={18} color={COLORS.textOnDark} />
             </View>
             <View style={styles.tipTextWrap}>
-              <Text style={styles.tipEyebrow}>2-HOUR WASH TEST</Text>
+              <Text style={styles.tipEyebrow}>
+                {t('onboarding.skinType.tipEyebrow')}
+              </Text>
               <Text style={styles.tipBody}>
-                How does your skin feel 2 hours after cleansing?
+                {t('onboarding.skinType.tipBody')}
               </Text>
             </View>
           </View>
@@ -125,14 +136,20 @@ export const OnboardingSkinTypeScreen: React.FC<Props> = ({
 
                   <View style={styles.optionBody}>
                     <View style={styles.optionTitleRow}>
-                      <Text style={styles.optionTitle}>{option.label}</Text>
+                      <Text style={styles.optionTitle}>
+                        {skinTypeLabel(t, option.key)}
+                      </Text>
                       {isSelected && (
                         <View style={styles.bestMatchPill}>
-                          <Text style={styles.bestMatchText}>Best match</Text>
+                          <Text style={styles.bestMatchText}>
+                            {t('onboarding.skinType.bestMatch')}
+                          </Text>
                         </View>
                       )}
                     </View>
-                    <Text style={styles.optionSubtitle}>{option.subtitle}</Text>
+                    <Text style={styles.optionSubtitle}>
+                      {skinTypeSubtitle(t, option.key)}
+                    </Text>
                     <View
                       style={[
                         styles.tagPill,
@@ -145,7 +162,7 @@ export const OnboardingSkinTypeScreen: React.FC<Props> = ({
                           isSelected && styles.tagPillTextSelected,
                         ]}
                       >
-                        {option.tag}
+                        {skinTypeTag(t, option.key)}
                       </Text>
                     </View>
                   </View>
@@ -174,7 +191,9 @@ export const OnboardingSkinTypeScreen: React.FC<Props> = ({
             style={styles.ctaBtn}
           >
             <Text style={styles.ctaText}>
-              {mode === 'edit' ? 'Save Skin Type' : 'Continue'}
+              {mode === 'edit'
+                ? t('onboarding.skinType.save')
+                : t('common.continue')}
             </Text>
             <Ionicons
               name={mode === 'edit' ? 'checkmark' : 'arrow-forward'}

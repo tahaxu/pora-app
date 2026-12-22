@@ -262,7 +262,7 @@ function isObviouslyInvalidToken(name: string): boolean {
   const trimmed = name.trim();
   if (trimmed.length < 2) return true;
   if (/www\.|https?:|\.com\b/i.test(trimmed)) return true;
-  if (!/[A-Za-zÀ-ÖØ-öø-ÿÇçĞğİıÖöŞşÜü]/.test(trimmed)) return true;
+  if (!/[\p{L}A-Za-zÀ-ÖØ-öø-ÿÇçĞğİıÖöŞşÜü]/u.test(trimmed)) return true;
   return false;
 }
 
@@ -275,9 +275,10 @@ export async function prepareIngredientsForAnalysis(params: {
   rawText: string;
   existingDynamicRecords: Record<string, IngredientRecord>;
   geminiApiKey?: string;
+  languageName?: string;
   onProgress?: (stage: string) => void;
 }): Promise<PrepareIngredientsOutcome> {
-  const { rawText, existingDynamicRecords, geminiApiKey, onProgress } = params;
+  const { rawText, existingDynamicRecords, geminiApiKey, languageName, onProgress } = params;
   const parsedNames = parseIngredientList(rawText);
 
   if (parsedNames.length === 0) {
@@ -322,7 +323,8 @@ export async function prepareIngredientsForAnalysis(params: {
   onProgress?.(`Analyzing ${unknowns.length} ingredient(s) with AI...`);
   const validation = await validateAndEnrichIngredientsWithGemini(
     unknowns,
-    geminiApiKey
+    geminiApiKey,
+    languageName
   );
 
   if (!validation.ok) {

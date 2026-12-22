@@ -22,6 +22,7 @@ import { useIsFocused, type CompositeScreenProps } from '@react-navigation/nativ
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useApp } from '../context/AppContext';
+import { useI18n } from '../i18n';
 import type { MainTabParamList, RootStackParamList } from '../navigation/types';
 import {
   inferCategory,
@@ -50,6 +51,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     dynamicIngredients,
     mergeDynamicIngredients,
   } = useApp();
+  const { t, languageName } = useI18n();
 
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
@@ -138,7 +140,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     setRawIngredients('');
     setErrorMessage(null);
     setIsScanning(true);
-    setScanStage('Preparing photo...');
+    setScanStage(t('scan.stagePreparing'));
 
     try {
       const outcome = await extractIngredientsFromPhoto({
@@ -149,19 +151,14 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
 
       if (!outcome.ok) {
         setRawIngredients('');
-        setErrorMessage(
-          outcome.error ||
-            'No ingredients list found in this image. Please capture a clear photo of the INGREDIENTS / İÇİNDEKİLER label.'
-        );
+        setErrorMessage(outcome.error || t('scan.errorNoIngredients'));
         return;
       }
 
       setRawIngredients(outcome.ingredientsText);
     } catch {
       setRawIngredients('');
-      setErrorMessage(
-        'Could not process this image. Please retake with a closer, well-lit photo of the ingredients list.'
-      );
+      setErrorMessage(t('scan.errorProcessImage'));
     } finally {
       setIsScanning(false);
       setScanStage('');
@@ -173,14 +170,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     try {
       const response = await requestPermission();
       if (!response.granted) {
-        setCameraError(
-          'Camera permission denied. You can upload a photo from your gallery or paste ingredients manually.'
-        );
+        setCameraError(t('scan.errorCameraDenied'));
       }
     } catch {
-      setCameraError(
-        'Unable to access camera on this device. Try picking a photo from your gallery.'
-      );
+      setCameraError(t('scan.errorCameraAccess'));
     }
   };
 
@@ -196,9 +189,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
         await runIngredientExtraction(picture.uri);
       }
     } catch {
-      setCameraError(
-        'Could not capture photo. Try again or pick an image from your gallery.'
-      );
+      setCameraError(t('scan.errorCapture'));
     } finally {
       setIsCapturing(false);
     }
@@ -216,7 +207,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
         await runIngredientExtraction(result.assets[0].uri);
       }
     } catch {
-      setCameraError('Could not open photo library on this device.');
+      setCameraError(t('scan.errorGallery'));
     }
   };
 
@@ -241,7 +232,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
 
     setErrorMessage(null);
     setIsAnalyzing(true);
-    setAnalyzeStage('Checking ingredients...');
+    setAnalyzeStage(t('scan.stageChecking'));
 
     try {
       // 1. Validate every ingredient and enrich unknowns so ResultScreen has ZERO "Unlisted" items.
@@ -249,13 +240,17 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
         rawText: rawIngredients,
         existingDynamicRecords: dynamicIngredients,
         geminiApiKey,
+        languageName,
         onProgress: (stage) => setAnalyzeStage(stage),
       });
 
       if (!prep.ok) {
         setErrorMessage(
-          prep.error ||
-            'Invalid or unrecognized ingredients. Please check your list.'
+          prep.invalidNames && prep.invalidNames.length > 0
+            ? t('scan.errorUnrecognized', {
+                names: prep.invalidNames.join(', '),
+              })
+            : prep.error || t('scan.errorInvalidList')
         );
         return;
       }
@@ -272,7 +267,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
       let matchSource: ScanMatchSource = 'manual';
 
       if (trimmedBrand || trimmedName) {
-        setAnalyzeStage('Finding product photo...');
+        setAnalyzeStage(t('scan.stageFindingPhoto'));
         officialImageUrl = await lookupOfficialProductPhoto(
           trimmedBrand,
           trimmedName
@@ -285,7 +280,8 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
       const finalRawIngredients = prep.cleanedRawText || rawIngredients;
       const finalCount = parseIngredientList(finalRawIngredients).length;
 
-      const finalName = trimmedName || trimmedBrand || 'Scanned Product';
+      const finalName =
+        trimmedName || trimmedBrand || t('scan.defaultProductName');
       const finalBrand = trimmedBrand || undefined;
       const finalCategory = inferCategory(`${finalBrand || ''} ${finalName}`);
       const finalMeta = `${finalCount} ${finalCount === 1 ? 'ingredient' : 'ingredients'}`;
@@ -314,9 +310,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
         initialRecords: prep.newRecords,
       });
     } catch {
-      setErrorMessage(
-        'Could not complete ingredient analysis. Please check your connection and try again.'
-      );
+      setErrorMessage(t('scan.errorAnalysisFailed'));
     } finally {
       setIsAnalyzing(false);
       setAnalyzeStage('');
@@ -355,19 +349,20 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                     <Ionicons name="leaf" size={12} color={COLORS.forestBg} />
                   </View>
                   <Text style={styles.brandText}>
-                    PoreCheck • Clinical INCI AI
+                    {t('scan.brandTag')}
                   </Text>
                 </View>
-                <Text style={styles.headline}>Scan{'\n'}Ingredients</Text>
+                <Text style={styles.headline}>{t('scan.headline')}</Text>
               </View>
 
               <View style={styles.counterPill}>
                 <Text style={styles.counterLine}>
                   <Text style={styles.counterDot}>• </Text>
-                  {parsedCount}{' '}
-                  {parsedCount === 1 ? 'ingredient' : 'ingredients'}
+                  {parsedCount === 1
+                    ? t('scan.countOne', { count: parsedCount })
+                    : t('scan.countMany', { count: parsedCount })}
                 </Text>
-                <Text style={styles.counterSubLine}>detected</Text>
+                <Text style={styles.counterSubLine}>{t('scan.detected')}</Text>
               </View>
             </View>
 
@@ -399,7 +394,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                     mode === 'scan' && styles.switcherLabelActive,
                   ]}
                 >
-                  Scan label
+                  {t('scan.tabScan')}
                 </Text>
               </TouchableOpacity>
 
@@ -429,7 +424,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                     mode === 'paste' && styles.switcherLabelActive,
                   ]}
                 >
-                  Paste manually
+                  {t('scan.tabPaste')}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -439,10 +434,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                 <View style={styles.viewfinderTopRow}>
                   <Text style={styles.viewfinderPrompt}>
                     {isScanning
-                      ? scanStage || 'Reading ingredients...'
+                      ? scanStage || t('scan.promptReading')
                       : capturedPhotoUri
-                        ? 'Review extracted ingredients'
-                        : 'Point camera at the INGREDIENTS list'}
+                        ? t('scan.promptReview')
+                        : t('scan.promptPoint')}
                   </Text>
 
                   {capturedPhotoUri && !isScanning && (
@@ -456,7 +451,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                         size={12}
                         color={COLORS.emeraldGlow}
                       />
-                      <Text style={styles.retakeBadgeText}>Retake</Text>
+                      <Text style={styles.retakeBadgeText}>{t('scan.retake')}</Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -476,10 +471,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                             color={COLORS.emeraldGlow}
                           />
                           <Text style={styles.scanningTitle}>
-                            {scanStage || 'Reading ingredients...'}
+                            {scanStage || t('scan.promptReading')}
                           </Text>
                           <Text style={styles.scanningSub}>
-                            Checking for a valid INCI list in your photo
+                            {t('scan.scanningSub')}
                           </Text>
                         </View>
                       </View>
@@ -498,7 +493,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                               color={COLORS.emeraldGlow}
                             />
                             <Text style={styles.capturedBadgeText}>
-                              Captured photo
+                              {t('scan.capturedPhoto')}
                             </Text>
                           </View>
                         </View>
@@ -515,7 +510,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                               color={COLORS.textOnDark}
                             />
                             <Text style={styles.secondaryDarkBtnText}>
-                              Retake
+                              {t('scan.retake')}
                             </Text>
                           </TouchableOpacity>
 
@@ -530,7 +525,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                               color={COLORS.textOnDark}
                             />
                             <Text style={styles.secondaryDarkBtnText}>
-                              Gallery
+                              {t('scan.gallery')}
                             </Text>
                           </TouchableOpacity>
                         </View>
@@ -539,37 +534,36 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                           <View style={styles.detailsTwoCol}>
                             <View style={styles.detailsColHalf}>
                               <Text style={styles.pasteFieldLabel}>
-                                BRAND (OPTIONAL)
+                                {t('scan.brandOptional')}
                               </Text>
                               <TextInput
                                 value={brandName}
                                 onChangeText={setBrandName}
-                                placeholder="e.g. CeraVe"
+                                placeholder={t('scan.brandPlaceholder')}
                                 placeholderTextColor={COLORS.textMuted}
                                 style={styles.compactNameInput}
                               />
                             </View>
                             <View style={styles.detailsColMain}>
                               <Text style={styles.pasteFieldLabel}>
-                                PRODUCT NAME (OPTIONAL)
+                                {t('scan.productOptional')}
                               </Text>
                               <TextInput
                                 value={productName}
                                 onChangeText={setProductName}
-                                placeholder="e.g. Moisturising Lotion"
+                                placeholder={t('scan.productPlaceholder')}
                                 placeholderTextColor={COLORS.textMuted}
                                 style={styles.compactNameInput}
                               />
                             </View>
                           </View>
                           <Text style={styles.optionalHint}>
-                            Optional: enter Brand & Product Name to fetch the
-                            official product photo for Result & Shelf.
+                            {t('scan.optionalHint')}
                           </Text>
 
                           <View style={styles.pasteHeaderRow}>
                             <Text style={styles.pasteFieldLabel}>
-                              EXTRACTED INGREDIENTS ({parsedCount})
+                              {t('scan.extractedLabel', { count: parsedCount })}
                             </Text>
                             {rawIngredients.length > 0 && (
                               <TouchableOpacity
@@ -579,7 +573,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                                 }}
                                 hitSlop={8}
                               >
-                                <Text style={styles.clearLink}>Clear</Text>
+                                <Text style={styles.clearLink}>{t('common.clear')}</Text>
                               </TouchableOpacity>
                             )}
                           </View>
@@ -592,7 +586,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                             }}
                             multiline
                             textAlignVertical="top"
-                            placeholder="Extracted INCI ingredients appear here..."
+                            placeholder={t('scan.extractedPlaceholder')}
                             placeholderTextColor={COLORS.textMuted}
                             style={styles.compactInciInput}
                             autoCapitalize="none"
@@ -619,7 +613,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                         onMountError={(event) => {
                           setCameraError(
                             event?.message ||
-                              'Camera failed to start on this device.'
+                              t('scan.cameraStartFailed')
                           );
                         }}
                       />
@@ -643,7 +637,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                       <View style={styles.cameraTopControls}>
                         {Platform.OS !== 'web' ? (
                           <TouchableOpacity
-                            accessibilityLabel="Toggle flashlight"
+                            accessibilityLabel={t('scan.a11yTorch')}
                             activeOpacity={0.82}
                             onPress={() => setTorchOn((prev) => !prev)}
                             style={[
@@ -664,7 +658,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                         )}
 
                         <TouchableOpacity
-                          accessibilityLabel="Flip camera"
+                          accessibilityLabel={t('scan.a11yFlip')}
                           activeOpacity={0.82}
                           onPress={() =>
                             setFacing((prev) =>
@@ -685,7 +679,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                     {/* Shutter Bar */}
                     <View style={styles.shutterBar}>
                       <TouchableOpacity
-                        accessibilityLabel="Pick from gallery"
+                        accessibilityLabel={t('scan.a11yGallery')}
                         activeOpacity={0.84}
                         onPress={handlePickFromGallery}
                         style={styles.shutterSideBtn}
@@ -695,11 +689,11 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                           size={21}
                           color={COLORS.textOnDark}
                         />
-                        <Text style={styles.shutterSideLabel}>Gallery</Text>
+                        <Text style={styles.shutterSideLabel}>{t('scan.gallery')}</Text>
                       </TouchableOpacity>
 
                       <TouchableOpacity
-                        accessibilityLabel="Take product photo"
+                        accessibilityLabel={t('scan.a11yCapture')}
                         activeOpacity={0.84}
                         onPress={handleTakePhoto}
                         disabled={isCapturing}
@@ -722,7 +716,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                       </TouchableOpacity>
 
                       <TouchableOpacity
-                        accessibilityLabel="Switch to manual paste"
+                        accessibilityLabel={t('scan.a11yPaste')}
                         activeOpacity={0.84}
                         onPress={() => {
                           setMode('paste');
@@ -735,7 +729,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                           size={21}
                           color={COLORS.emeraldGlow}
                         />
-                        <Text style={styles.shutterSideLabel}>Paste</Text>
+                        <Text style={styles.shutterSideLabel}>{t('scan.paste')}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -750,17 +744,17 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                     </View>
                     <Text style={styles.permissionTitle}>
                       {!cameraAvailable
-                        ? 'Camera unavailable in this browser'
+                        ? t('scan.cameraUnavailableBrowser')
                         : cameraError
-                          ? 'Camera unavailable'
-                          : 'Scan an ingredient list'}
+                          ? t('scan.cameraUnavailable')
+                          : t('scan.cameraTitle')}
                     </Text>
                     <Text style={styles.permissionBody}>
                       {cameraError
                         ? cameraError
                         : !cameraAvailable
-                          ? 'Upload a clear photo of the INGREDIENTS / İÇİNDEKİLER label from your gallery.'
-                          : 'Take a sharp photo of the INGREDIENTS / İÇİNDEKİLER section — PoreCheck validates and scores every ingredient.'}
+                          ? t('scan.cameraBodyBrowser')
+                          : t('scan.cameraBody')}
                     </Text>
 
                     <View style={styles.permissionButtons}>
@@ -776,7 +770,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                             color={COLORS.textOnDark}
                           />
                           <Text style={styles.permissionPrimaryText}>
-                            Open Camera
+                            {t('scan.openCamera')}
                           </Text>
                         </TouchableOpacity>
                       )}
@@ -792,7 +786,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                           color={COLORS.textOnDark}
                         />
                         <Text style={styles.permissionSecondaryText}>
-                          Pick from Gallery
+                          {t('scan.pickGallery')}
                         </Text>
                       </TouchableOpacity>
                     </View>
@@ -802,8 +796,8 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                 <View style={styles.viewfinderFooter}>
                   <Text style={styles.viewfinderCaption}>
                     {geminiApiKey
-                      ? 'AI Vision OCR & ingredient analysis active'
-                      : 'AI OCR requires EXPO_PUBLIC_GEMINI_API_KEY in this build'}
+                      ? t('scan.footerActive')
+                      : t('scan.footerMissingKey')}
                   </Text>
                 </View>
               </View>
@@ -812,43 +806,42 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
               <View style={styles.pasteCard}>
                 <View style={styles.detailsTwoCol}>
                   <View style={styles.detailsColHalf}>
-                    <Text style={styles.pasteFieldLabel}>BRAND (OPTIONAL)</Text>
+                    <Text style={styles.pasteFieldLabel}>{t('scan.brandOptional')}</Text>
                     <TextInput
                       value={brandName}
                       onChangeText={setBrandName}
-                      placeholder="e.g. CeraVe"
+                      placeholder={t('scan.brandPlaceholder')}
                       placeholderTextColor={COLORS.textMuted}
                       style={styles.nameInput}
                     />
                   </View>
                   <View style={styles.detailsColMain}>
                     <Text style={styles.pasteFieldLabel}>
-                      PRODUCT NAME (OPTIONAL)
+                      {t('scan.productOptional')}
                     </Text>
                     <TextInput
                       value={productName}
                       onChangeText={setProductName}
-                      placeholder="e.g. Moisturising Lotion"
+                      placeholder={t('scan.productPlaceholder')}
                       placeholderTextColor={COLORS.textMuted}
                       style={styles.nameInput}
                     />
                   </View>
                 </View>
                 <Text style={styles.optionalHint}>
-                  Optional: enter Brand & Product Name to fetch the official
-                  product photo for Result & Shelf.
+                  {t('scan.optionalHint')}
                 </Text>
 
                 <View style={styles.pasteHeaderRow}>
                   <Text style={styles.pasteFieldLabel}>
-                    PASTE INGREDIENT LIST
+                    {t('scan.pasteLabel')}
                   </Text>
                   <TouchableOpacity
                     onPress={handleClearPaste}
                     hitSlop={8}
                     activeOpacity={0.75}
                   >
-                    <Text style={styles.clearLink}>Clear</Text>
+                    <Text style={styles.clearLink}>{t('common.clear')}</Text>
                   </TouchableOpacity>
                 </View>
 
@@ -860,7 +853,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                   }}
                   multiline
                   textAlignVertical="top"
-                  placeholder="Paste skincare ingredients (INCI, English, or Turkish), e.g. Aqua, Glycerin, Niacinamide, Gül Suyu..."
+                  placeholder={t('scan.pastePlaceholder')}
                   placeholderTextColor={COLORS.textMuted}
                   style={styles.inciInput}
                   autoCapitalize="none"
@@ -868,9 +861,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                 />
 
                 <Text style={styles.pasteTip}>
-                  Tip: Enter any skincare or cosmetic ingredients (INCI,
-                  English, or Turkish). PoreCheck AI scores every ingredient
-                  dynamically.
+                  {t('scan.pasteTip')}
                 </Text>
               </View>
             )}
@@ -902,10 +893,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
               )}
               <Text style={styles.analyzeBtnText}>
                 {isScanning
-                  ? 'Reading Label...'
+                  ? t('scan.ctaReading')
                   : isAnalyzing
-                    ? analyzeStage || 'Verifying...'
-                    : 'Analyze Ingredients'}
+                    ? analyzeStage || t('scan.ctaVerifying')
+                    : t('scan.ctaAnalyze')}
               </Text>
             </TouchableOpacity>
           </View>

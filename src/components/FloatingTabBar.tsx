@@ -3,7 +3,15 @@ import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native
 import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useI18n, type TranslationKey } from '../i18n';
 import { COLORS, RADIUS, SHADOW, SPACING } from '../theme/theme';
+
+const TAB_LABEL_KEYS: Record<string, TranslationKey> = {
+  Scan: 'tabs.scan',
+  Search: 'tabs.search',
+  Shelf: 'tabs.shelf',
+  Profile: 'tabs.profile',
+};
 
 const TAB_ICONS: Record<
   string,
@@ -21,6 +29,7 @@ export const FloatingTabBar: React.FC<BottomTabBarProps> = ({
   navigation,
 }) => {
   const insets = useSafeAreaInsets();
+  const { t } = useI18n();
   const activeRouteName = state.routes[state.index]?.name ?? 'Scan';
   const isDarkTheme = activeRouteName === 'Scan';
 
@@ -42,8 +51,10 @@ export const FloatingTabBar: React.FC<BottomTabBarProps> = ({
       >
         {state.routes.map((route, index) => {
           const { options } = descriptors[route.key];
-          const label =
-            typeof options.tabBarLabel === 'string'
+          const labelKey = TAB_LABEL_KEYS[route.name];
+          const label = labelKey
+            ? t(labelKey)
+            : typeof options.tabBarLabel === 'string'
               ? options.tabBarLabel
               : options.title !== undefined
                 ? options.title

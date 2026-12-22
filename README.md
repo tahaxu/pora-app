@@ -7,6 +7,7 @@
 - **Esnek AI İçerik Analizi & Sıfır `Unlisted`:** Resmi INCI adı girilmesi zorunlu değildir. Yerel **101** maddelik sözlük dışındaki tüm gerçek kozmetik/cilt bakım bileşenleri (İngilizce, Türkçe, yaygın isimler, `1,2-Hexanediol` gibi virgüllü kimyasal adlar, `*` organik dipnotlu veya `%` oranlı ifadeler) Gemini AI ile çözümlenip klinik olarak puanlanır; `F.I.L.` / `12M` gibi ambalaj gürültüsü temizlenir ve alakasız/sahte ifadeler reddedilir.
 - **AI Destekli Ingredient Search:** `Search` ekranı yerel sözlük dışında kalan herhangi bir cilt bakım içeriğini (INCI, İngilizce veya Türkçe) Gemini AI ile analiz ederek tam klinik kart olarak sunar ve cihazda önbelleğe alır.
 - **İsteğe Bağlı Marka/Ürün Fotoğrafı:** `Scan` ekranında kullanıcı marka ve ürün adını girerse resmi ürün fotoğrafı çevrimiçi aranıp **Result** ve **My Shelf** ekranlarında gösterilir.
+- **Çoklu Dil Desteği (Tier-1 + Türkçe):** `Profile → Language` menüsünden **13 dil** (English, Türkçe, Deutsch, Français, Español, Italiano, Nederlands, Svenska, Dansk, Norsk, Suomi, 日本語, 한국어) anlık olarak seçilir ve cihazda saklanır. Tüm arayüz metinleri, AI arama/analiz açıklamaları ve yerel içeriklerin klinik detayları (INCI adları korunarak) seçili dilde gösterilir.
 - **Markalı Açılış Ekranı & İkonlar:** `#0D2B20` koyu orman yeşili **PoreCheck** ikon seti ve Android 12+ uyumlu `expo-splash-screen`.
 
 ## Ortam Değişkeni (`EXPO_PUBLIC_GEMINI_API_KEY`)

@@ -10,21 +10,21 @@ import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useI18n, type TranslationKey } from '../i18n';
 import type { RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SERIF_FONT, SPACING } from '../theme/theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Welcome'>;
 
-const FEATURES: { icon: keyof typeof Ionicons.glyphMap; text: string }[] = [
-  { icon: 'scan-outline', text: 'Scan any ingredient list in seconds' },
-  { icon: 'sparkles-outline', text: 'Get a score made for your skin' },
-  {
-    icon: 'shield-checkmark-outline',
-    text: 'Spot pore-clogging & fungal acne triggers',
-  },
+const FEATURES: { icon: keyof typeof Ionicons.glyphMap; key: TranslationKey }[] = [
+  { icon: 'scan-outline', key: 'welcome.feature1' },
+  { icon: 'sparkles-outline', key: 'welcome.feature2' },
+  { icon: 'shield-checkmark-outline', key: 'welcome.feature3' },
 ];
 
 export const WelcomeScreen: React.FC<Props> = ({ navigation }) => {
+  const { t } = useI18n();
+
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <StatusBar style="light" />
@@ -42,23 +42,21 @@ export const WelcomeScreen: React.FC<Props> = ({ navigation }) => {
               </View>
               <Text style={styles.brandName}>PoreCheck</Text>
             </View>
-            <Text style={styles.tagline}>Clinical INCI AI</Text>
+            <Text style={styles.tagline}>{t('welcome.tagline')}</Text>
           </View>
 
           {/* Hero Editorial Title */}
-          <Text style={styles.headline}>
-            Know what’s in your skincare before it breaks you out.
-          </Text>
+          <Text style={styles.headline}>{t('welcome.headline')}</Text>
 
           {/* Live Preview Card */}
           <View style={styles.previewCard}>
             <View style={styles.previewHeader}>
               <View style={styles.previewTitleWrap}>
                 <Text style={styles.previewEyebrow}>
-                  LIVE LABEL SCAN PREVIEW
+                  {t('welcome.previewEyebrow')}
                 </Text>
                 <Text style={styles.previewProduct}>
-                  Daily Moisturizer • 50 ml
+                  {t('welcome.previewProduct')}
                 </Text>
               </View>
               <View style={styles.scoreBadge}>
@@ -72,7 +70,9 @@ export const WelcomeScreen: React.FC<Props> = ({ navigation }) => {
                 <Text style={styles.ingredientName}>Isopropyl Myristate</Text>
               </View>
               <View style={styles.pillDanger}>
-                <Text style={styles.pillDangerText}>5/5 Pore Clogger</Text>
+                <Text style={styles.pillDangerText}>
+                  {t('welcome.previewDangerBadge')}
+                </Text>
               </View>
             </View>
 
@@ -84,7 +84,9 @@ export const WelcomeScreen: React.FC<Props> = ({ navigation }) => {
                 <Text style={styles.ingredientName}>Niacinamide</Text>
               </View>
               <View style={styles.pillSafe}>
-                <Text style={styles.pillSafeText}>Safe</Text>
+                <Text style={styles.pillSafeText}>
+                  {t('welcome.previewSafeBadge')}
+                </Text>
               </View>
             </View>
           </View>
@@ -92,7 +94,7 @@ export const WelcomeScreen: React.FC<Props> = ({ navigation }) => {
           {/* Feature Checklist */}
           <View style={styles.featuresList}>
             {FEATURES.map((item) => (
-              <View key={item.text} style={styles.featureRow}>
+              <View key={item.key} style={styles.featureRow}>
                 <View style={styles.featureIconCircle}>
                   <Ionicons
                     name={item.icon}
@@ -100,7 +102,7 @@ export const WelcomeScreen: React.FC<Props> = ({ navigation }) => {
                     color={COLORS.emeraldGlow}
                   />
                 </View>
-                <Text style={styles.featureText}>{item.text}</Text>
+                <Text style={styles.featureText}>{t(item.key)}</Text>
               </View>
             ))}
           </View>
@@ -115,10 +117,10 @@ export const WelcomeScreen: React.FC<Props> = ({ navigation }) => {
             }
             style={styles.ctaBtn}
           >
-            <Text style={styles.ctaText}>Get started</Text>
+            <Text style={styles.ctaText}>{t('welcome.cta')}</Text>
             <Ionicons name="arrow-forward" size={19} color={COLORS.textOnDark} />
           </TouchableOpacity>
-          <Text style={styles.caption}>Takes 1 minute • No account needed</Text>
+          <Text style={styles.caption}>{t('welcome.caption')}</Text>
         </View>
       </View>
     </SafeAreaView>
