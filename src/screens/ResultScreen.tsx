@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -13,7 +14,7 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { IngredientDetailModal } from '../components/IngredientDetailModal';
 import { ScoreRing } from '../components/ScoreRing';
 import { SkinProfileModal } from '../components/SkinProfileModal';
-import { useSkinProfile } from '../context/SkinProfileContext';
+import { useApp } from '../context/AppContext';
 import type { RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SHADOW, SPACING } from '../theme/theme';
 import {
@@ -26,12 +27,34 @@ import { analyzeIngredients } from '../utils/analyzer';
 type Props = NativeStackScreenProps<RootStackParamList, 'Result'>;
 
 export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
-  const { productName, productMeta, rawIngredients } = route.params;
-  const { profile, setProfile } = useSkinProfile();
+  const {
+    productName,
+    productMeta,
+    category,
+    rawIngredients,
+    photoUri,
+    shelfItemId,
+  } = route.params;
+  const {
+    profile,
+    setProfile,
+    shelf,
+    saveToShelf,
+    removeFromShelf,
+    findShelfItem,
+  } = useApp();
 
   const [selectedIngredient, setSelectedIngredient] =
     useState<AnalyzedIngredient | null>(null);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
+
+  const savedEntry = useMemo(() => {
+    if (shelfItemId) {
+      const byId = shelf.find((item) => item.id === shelfItemId);
+      if (byId) return byId;
+    }
+    return findShelfItem(productName);
+  }, [shelf, shelfItemId, productName, findShelfItem]);
 
   const result = useMemo(
     () =>
@@ -43,6 +66,20 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
       }),
     [productName, productMeta, rawIngredients, profile]
   );
+
+  const handleToggleShelf = () => {
+    if (savedEntry) {
+      removeFromShelf(savedEntry.id);
+    } else {
+      saveToShelf({
+        name: result.productName,
+        category: category || 'Skincare',
+        meta: result.productMeta,
+        rawIngredients,
+        photoUri,
+      });
+    }
+  };
 
   const verdictBadgeColors =
     result.verdictTone === 'danger'
@@ -80,7 +117,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
       {/* Top Bar */}
       <View style={styles.topBar}>
         <TouchableOpacity
-          accessibilityLabel="Go back to Scan screen"
+          accessibilityLabel="Go back"
           activeOpacity={0.82}
           onPress={() => navigation.goBack()}
           style={styles.iconCircleBtn}
@@ -100,15 +137,20 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
 
         <TouchableOpacity
-          accessibilityLabel="Edit active skin profile filters"
+          accessibilityLabel={
+            savedEntry ? 'Remove from My Shelf' : 'Save to My Shelf'
+          }
           activeOpacity={0.82}
-          onPress={() => setProfileModalVisible(true)}
-          style={styles.iconCircleBtn}
+          onPress={handleToggleShelf}
+          style={[
+            styles.iconCircleBtn,
+            savedEntry && styles.iconCircleBtnSaved,
+          ]}
         >
           <Ionicons
-            name="options-outline"
-            size={19}
-            color={COLORS.textPrimary}
+            name={savedEntry ? 'bookmark' : 'bookmark-outline'}
+            size={18}
+            color={savedEntry ? COLORS.emeraldText : COLORS.textPrimary}
           />
         </TouchableOpacity>
       </View>
@@ -118,6 +160,26 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {/* Optional Captured Product Photo Banner */}
+        {photoUri && (
+          <View style={styles.photoCard}>
+            <Image
+              source={{ uri: photoUri }}
+              style={styles.photoThumb}
+              resizeMode="cover"
+            />
+            <View style={styles.photoMetaCol}>
+              <Text style={styles.photoEyebrow}>CAPTURED PRODUCT PHOTO</Text>
+              <Text style={styles.photoTitle} numberOfLines={1}>
+                {result.productName}
+              </Text>
+              <Text style={styles.photoSubtitle} numberOfLines={1}>
+                {savedEntry ? 'Saved to My Shelf' : 'Tap bookmark to save'}
+              </Text>
+            </View>
+          </View>
+        )}
+
         {/* Hero Dark Score Card */}
         <View style={styles.heroCard}>
           <View style={styles.heroTopRow}>
@@ -336,8 +398,8 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
                 No triggers detected for your profile
               </Text>
               <Text style={styles.allClearBody}>
-                None of the recognized ingredients match your active pore-clogging,
-                fungal acne, or irritation filters.
+                None of the recognized ingredients match your active
+                pore-clogging, fungal acne, or irritation filters.
               </Text>
             </View>
           </View>
@@ -395,10 +457,12 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
           </>
         )}
 
-        {/* Bottom CTA */}
+        {/* Bottom Actions */}
         <TouchableOpacity
           activeOpacity={0.88}
-          onPress={() => navigation.goBack()}
+          onPress={() =>
+            navigation.navigate('MainTabs', { screen: 'Scan' })
+          }
           style={styles.scanAgainBtn}
         >
           <Ionicons name="scan-outline" size={18} color={COLORS.textOnDark} />
@@ -406,7 +470,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         </TouchableOpacity>
 
         <Text style={styles.disclaimerText}>
-          Phase 1 offline clinical reference • Not medical advice.
+          PoreCheck offline clinical reference • Not medical advice.
         </Text>
       </ScrollView>
 
@@ -453,6 +517,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     ...SHADOW,
   },
+  iconCircleBtnSaved: {
+    backgroundColor: COLORS.emeraldSoft,
+    borderColor: COLORS.safeBorder,
+  },
   topCenter: {
     flex: 1,
     alignItems: 'center',
@@ -471,6 +539,42 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: SPACING.lg,
     paddingBottom: SPACING.xxl,
+  },
+  photoCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    backgroundColor: COLORS.cardWhite,
+    borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    padding: SPACING.sm,
+    marginBottom: SPACING.md,
+  },
+  photoThumb: {
+    width: 56,
+    height: 56,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.neutralSoft,
+  },
+  photoMetaCol: {
+    flex: 1,
+    gap: 2,
+  },
+  photoEyebrow: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    color: COLORS.emeraldText,
+  },
+  photoTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  photoSubtitle: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
   },
   heroCard: {
     backgroundColor: COLORS.forestCard,

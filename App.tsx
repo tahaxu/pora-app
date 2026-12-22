@@ -1,31 +1,96 @@
 import React from 'react';
+import { StyleSheet, View } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { SkinProfileProvider } from './src/context/SkinProfileContext';
-import type { RootStackParamList } from './src/navigation/types';
-import { HomeScreen } from './src/screens/HomeScreen';
+import { FloatingTabBar } from './src/components/FloatingTabBar';
+import { AppProvider, useApp } from './src/context/AppContext';
+import type { MainTabParamList, RootStackParamList } from './src/navigation/types';
+import { OnboardingConcernsScreen } from './src/screens/OnboardingConcernsScreen';
+import { OnboardingSkinTypeScreen } from './src/screens/OnboardingSkinTypeScreen';
+import { PaywallScreen } from './src/screens/PaywallScreen';
+import { ProfileScreen } from './src/screens/ProfileScreen';
 import { ResultScreen } from './src/screens/ResultScreen';
+import { ScanScreen } from './src/screens/ScanScreen';
+import { SearchScreen } from './src/screens/SearchScreen';
+import { ShelfScreen } from './src/screens/ShelfScreen';
+import { WelcomeScreen } from './src/screens/WelcomeScreen';
+import { COLORS } from './src/theme/theme';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const Tab = createBottomTabNavigator<MainTabParamList>();
+
+function MainTabsNavigator() {
+  return (
+    <Tab.Navigator
+      initialRouteName="Scan"
+      screenOptions={{ headerShown: false }}
+      tabBar={(props) => <FloatingTabBar {...props} />}
+    >
+      <Tab.Screen name="Scan" component={ScanScreen} />
+      <Tab.Screen name="Search" component={SearchScreen} />
+      <Tab.Screen name="Shelf" component={ShelfScreen} />
+      <Tab.Screen name="Profile" component={ProfileScreen} />
+    </Tab.Navigator>
+  );
+}
+
+function AppNavigator() {
+  const { hydrated, hasCompletedOnboarding } = useApp();
+
+  if (!hydrated) {
+    return (
+      <View style={styles.splashFill}>
+        <StatusBar style="light" />
+      </View>
+    );
+  }
+
+  return (
+    <NavigationContainer>
+      <Stack.Navigator
+        initialRouteName={hasCompletedOnboarding ? 'MainTabs' : 'Welcome'}
+        screenOptions={{
+          headerShown: false,
+          animation: 'slide_from_right',
+        }}
+      >
+        <Stack.Screen name="Welcome" component={WelcomeScreen} />
+        <Stack.Screen
+          name="OnboardingSkinType"
+          component={OnboardingSkinTypeScreen}
+        />
+        <Stack.Screen
+          name="OnboardingConcerns"
+          component={OnboardingConcernsScreen}
+        />
+        <Stack.Screen
+          name="Paywall"
+          component={PaywallScreen}
+          options={{ animation: 'slide_from_bottom' }}
+        />
+        <Stack.Screen name="MainTabs" component={MainTabsNavigator} />
+        <Stack.Screen name="Result" component={ResultScreen} />
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
 
 export default function App() {
   return (
     <SafeAreaProvider>
-      <SkinProfileProvider>
-        <NavigationContainer>
-          <Stack.Navigator
-            initialRouteName="Home"
-            screenOptions={{
-              headerShown: false,
-              animation: 'slide_from_right',
-            }}
-          >
-            <Stack.Screen name="Home" component={HomeScreen} />
-            <Stack.Screen name="Result" component={ResultScreen} />
-          </Stack.Navigator>
-        </NavigationContainer>
-      </SkinProfileProvider>
+      <AppProvider>
+        <AppNavigator />
+      </AppProvider>
     </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  splashFill: {
+    flex: 1,
+    backgroundColor: COLORS.forestBg,
+  },
+});

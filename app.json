@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Pora",
+    "name": "PoreCheck",
     "slug": "pora-app",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -26,8 +26,16 @@
     "web": {
       "output": "single",
       "favicon": "./assets/favicon.png",
-      "name": "Pora — Clinical INCI AI",
+      "name": "PoreCheck — Clinical INCI AI",
       "themeColor": "#0D2B20"
-    }
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow PoreCheck to use your camera to scan skincare ingredient labels."
+        }
+      ]
+    ]
   }
 }

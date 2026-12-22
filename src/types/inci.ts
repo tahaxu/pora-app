@@ -74,6 +74,18 @@ export interface SampleProduct {
   rawIngredients: string;
 }
 
+export type ProPlan = 'yearly' | 'monthly' | 'weekly';
+
+export interface ShelfProduct {
+  id: string;
+  name: string;
+  category: string;
+  meta: string;
+  scannedAtLabel: string;
+  rawIngredients: string;
+  photoUri?: string;
+}
+
 export const SKIN_TYPE_OPTIONS: {
   key: SkinType;
   label: string;

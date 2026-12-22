@@ -1,0 +1,285 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { INITIAL_SHELF_PRODUCTS } from '../data/samples';
+import type { ProPlan, ShelfProduct, SkinProfile } from '../types/inci';
+
+const STORAGE_KEY = '@porecheck/state_v1';
+
+export const DEFAULT_SKIN_PROFILE: SkinProfile = {
+  skinType: 'oily',
+  concerns: ['comedones', 'fungal'],
+};
+
+interface PersistedState {
+  hasCompletedOnboarding: boolean;
+  profile: SkinProfile;
+  isPro: boolean;
+  proPlan: ProPlan;
+  shelf: ShelfProduct[];
+}
+
+interface SaveShelfInput {
+  id?: string;
+  name: string;
+  category: string;
+  meta: string;
+  rawIngredients: string;
+  scannedAtLabel?: string;
+  photoUri?: string;
+}
+
+interface AppContextValue {
+  hydrated: boolean;
+  hasCompletedOnboarding: boolean;
+  profile: SkinProfile;
+  isPro: boolean;
+  proPlan: ProPlan;
+  shelf: ShelfProduct[];
+  setProfile: (next: SkinProfile) => void;
+  completeOnboarding: () => void;
+  resetOnboarding: () => void;
+  activatePro: (plan: ProPlan) => void;
+  restorePurchases: () => boolean;
+  saveToShelf: (item: SaveShelfInput) => ShelfProduct;
+  removeFromShelf: (id: string) => void;
+  findShelfItem: (name: string) => ShelfProduct | undefined;
+}
+
+const DEFAULT_PERSISTED: PersistedState = {
+  hasCompletedOnboarding: false,
+  profile: DEFAULT_SKIN_PROFILE,
+  isPro: false,
+  proPlan: 'yearly',
+  shelf: INITIAL_SHELF_PRODUCTS,
+};
+
+const AppContext = createContext<AppContextValue>({
+  hydrated: false,
+  ...DEFAULT_PERSISTED,
+  setProfile: () => undefined,
+  completeOnboarding: () => undefined,
+  resetOnboarding: () => undefined,
+  activatePro: () => undefined,
+  restorePurchases: () => false,
+  saveToShelf: (item) => ({
+    id: item.id ?? `shelf-${Date.now()}`,
+    name: item.name,
+    category: item.category,
+    meta: item.meta,
+    scannedAtLabel: item.scannedAtLabel ?? 'Just now',
+    rawIngredients: item.rawIngredients,
+    photoUri: item.photoUri,
+  }),
+  removeFromShelf: () => undefined,
+  findShelfItem: () => undefined,
+});
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const [hydrated, setHydrated] = useState(false);
+  const [state, setState] = useState<PersistedState>(DEFAULT_PERSISTED);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        if (raw && active) {
+          const parsed = JSON.parse(raw) as Partial<PersistedState>;
+          setState({
+            hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),
+            profile:
+              parsed.profile &&
+              parsed.profile.skinType &&
+              Array.isArray(parsed.profile.concerns)
+                ? parsed.profile
+                : DEFAULT_SKIN_PROFILE,
+            isPro: Boolean(parsed.isPro),
+            proPlan:
+              parsed.proPlan === 'monthly' ||
+              parsed.proPlan === 'weekly' ||
+              parsed.proPlan === 'yearly'
+                ? parsed.proPlan
+                : 'yearly',
+            shelf:
+              Array.isArray(parsed.shelf) && parsed.shelf.length > 0
+                ? parsed.shelf
+                : INITIAL_SHELF_PRODUCTS,
+          });
+        }
+      } catch {
+        // Storage unavailable or corrupted — fall back cleanly to defaults.
+      } finally {
+        if (active) {
+          setHydrated(true);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const persist = useCallback((next: PersistedState) => {
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {
+      // Ignore storage write failures (e.g., private web browsing quotas).
+    });
+  }, []);
+
+  const updateState = useCallback(
+    (updater: (prev: PersistedState) => PersistedState) => {
+      setState((prev) => {
+        const next = updater(prev);
+        persist(next);
+        return next;
+      });
+    },
+    [persist]
+  );
+
+  const setProfile = useCallback(
+    (nextProfile: SkinProfile) => {
+      updateState((prev) => ({ ...prev, profile: nextProfile }));
+    },
+    [updateState]
+  );
+
+  const completeOnboarding = useCallback(() => {
+    updateState((prev) => ({ ...prev, hasCompletedOnboarding: true }));
+  }, [updateState]);
+
+  const resetOnboarding = useCallback(() => {
+    updateState((prev) => ({ ...prev, hasCompletedOnboarding: false }));
+  }, [updateState]);
+
+  const activatePro = useCallback(
+    (plan: ProPlan) => {
+      updateState((prev) => ({
+        ...prev,
+        isPro: true,
+        proPlan: plan,
+      }));
+    },
+    [updateState]
+  );
+
+  const restorePurchases = useCallback(() => {
+    return state.isPro;
+  }, [state.isPro]);
+
+  const saveToShelf = useCallback(
+    (input: SaveShelfInput): ShelfProduct => {
+      const normalizedName = input.name.trim().toLowerCase();
+      let savedRecord: ShelfProduct = {
+        id: input.id ?? `shelf-${Date.now()}`,
+        name: input.name.trim() || 'Scanned Product',
+        category: input.category.trim() || 'Skincare',
+        meta: input.meta.trim() || 'Scanned label',
+        scannedAtLabel: input.scannedAtLabel ?? 'Just now',
+        rawIngredients: input.rawIngredients,
+        photoUri: input.photoUri,
+      };
+
+      updateState((prev) => {
+        const existingIndex = prev.shelf.findIndex(
+          (entry) =>
+            (input.id && entry.id === input.id) ||
+            entry.name.trim().toLowerCase() === normalizedName
+        );
+
+        if (existingIndex >= 0) {
+          const existing = prev.shelf[existingIndex];
+          savedRecord = {
+            ...existing,
+            name: savedRecord.name,
+            category: input.category.trim() || existing.category,
+            meta: input.meta.trim() || existing.meta,
+            rawIngredients: input.rawIngredients,
+            scannedAtLabel: input.scannedAtLabel ?? 'Just now',
+            photoUri: input.photoUri ?? existing.photoUri,
+          };
+          const remaining = prev.shelf.filter((_, idx) => idx !== existingIndex);
+          return {
+            ...prev,
+            shelf: [savedRecord, ...remaining],
+          };
+        }
+
+        return {
+          ...prev,
+          shelf: [savedRecord, ...prev.shelf],
+        };
+      });
+
+      return savedRecord;
+    },
+    [updateState]
+  );
+
+  const removeFromShelf = useCallback(
+    (id: string) => {
+      updateState((prev) => ({
+        ...prev,
+        shelf: prev.shelf.filter((item) => item.id !== id),
+      }));
+    },
+    [updateState]
+  );
+
+  const findShelfItem = useCallback(
+    (name: string) => {
+      const key = name.trim().toLowerCase();
+      if (!key) return undefined;
+      return state.shelf.find(
+        (item) => item.name.trim().toLowerCase() === key
+      );
+    },
+    [state.shelf]
+  );
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      hydrated,
+      hasCompletedOnboarding: state.hasCompletedOnboarding,
+      profile: state.profile,
+      isPro: state.isPro,
+      proPlan: state.proPlan,
+      shelf: state.shelf,
+      setProfile,
+      completeOnboarding,
+      resetOnboarding,
+      activatePro,
+      restorePurchases,
+      saveToShelf,
+      removeFromShelf,
+      findShelfItem,
+    }),
+    [
+      hydrated,
+      state,
+      setProfile,
+      completeOnboarding,
+      resetOnboarding,
+      activatePro,
+      restorePurchases,
+      saveToShelf,
+      removeFromShelf,
+      findShelfItem,
+    ]
+  );
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+};
+
+export function useApp(): AppContextValue {
+  return useContext(AppContext);
+}

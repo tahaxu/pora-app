@@ -1,0 +1,161 @@
+import React from 'react';
+import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { COLORS, RADIUS, SHADOW, SPACING } from '../theme/theme';
+
+const TAB_ICONS: Record<
+  string,
+  { active: keyof typeof Ionicons.glyphMap; inactive: keyof typeof Ionicons.glyphMap }
+> = {
+  Scan: { active: 'scan', inactive: 'scan-outline' },
+  Search: { active: 'search', inactive: 'search-outline' },
+  Shelf: { active: 'bookmark', inactive: 'bookmark-outline' },
+  Profile: { active: 'person', inactive: 'person-outline' },
+};
+
+export const FloatingTabBar: React.FC<BottomTabBarProps> = ({
+  state,
+  descriptors,
+  navigation,
+}) => {
+  const insets = useSafeAreaInsets();
+  const activeRouteName = state.routes[state.index]?.name ?? 'Scan';
+  const isDarkTheme = activeRouteName === 'Scan';
+
+  return (
+    <View
+      style={[
+        styles.outerWrap,
+        {
+          backgroundColor: isDarkTheme ? COLORS.forestBg : COLORS.creamBg,
+          paddingBottom: Math.max(insets.bottom, Platform.OS === 'web' ? 12 : 10),
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.barContainer,
+          isDarkTheme ? styles.barDark : styles.barLight,
+        ]}
+      >
+        {state.routes.map((route, index) => {
+          const { options } = descriptors[route.key];
+          const label =
+            typeof options.tabBarLabel === 'string'
+              ? options.tabBarLabel
+              : options.title !== undefined
+                ? options.title
+                : route.name;
+
+          const isFocused = state.index === index;
+          const iconSet = TAB_ICONS[route.name] ?? {
+            active: 'ellipse',
+            inactive: 'ellipse-outline',
+          };
+
+          const onPress = () => {
+            const event = navigation.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
+            if (!isFocused && !event.defaultPrevented) {
+              navigation.navigate(route.name, route.params);
+            }
+          };
+
+          const onLongPress = () => {
+            navigation.emit({
+              type: 'tabLongPress',
+              target: route.key,
+            });
+          };
+
+          const activeColor = isDarkTheme ? '#7EE2BC' : COLORS.textOnDark;
+          const inactiveColor = isDarkTheme
+            ? COLORS.textOnDarkMuted
+            : COLORS.textSecondary;
+
+          return (
+            <TouchableOpacity
+              key={route.key}
+              accessibilityRole="button"
+              accessibilityState={isFocused ? { selected: true } : {}}
+              accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
+              activeOpacity={0.85}
+              onPress={onPress}
+              onLongPress={onLongPress}
+              style={[
+                styles.tabItem,
+                isFocused &&
+                  (isDarkTheme ? styles.tabActiveDark : styles.tabActiveLight),
+              ]}
+            >
+              <Ionicons
+                name={isFocused ? iconSet.active : iconSet.inactive}
+                size={19}
+                color={isFocused ? activeColor : inactiveColor}
+              />
+              <Text
+                style={[
+                  styles.tabLabel,
+                  { color: isFocused ? activeColor : inactiveColor },
+                  isFocused && styles.tabLabelActive,
+                ]}
+              >
+                {label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  outerWrap: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 6,
+  },
+  barContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: RADIUS.xxl,
+    borderWidth: 1,
+    padding: 5,
+  },
+  barDark: {
+    backgroundColor: COLORS.forestViewfinder,
+    borderColor: COLORS.forestBorder,
+  },
+  barLight: {
+    backgroundColor: COLORS.cardWhite,
+    borderColor: COLORS.borderLight,
+    ...SHADOW,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: RADIUS.xl,
+    gap: 2,
+  },
+  tabActiveDark: {
+    backgroundColor: '#1B4E3B',
+  },
+  tabActiveLight: {
+    backgroundColor: COLORS.forestCard,
+  },
+  tabLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  tabLabelActive: {
+    fontWeight: '700',
+  },
+});

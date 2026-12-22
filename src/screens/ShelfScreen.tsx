@@ -1,0 +1,493 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Image,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
+import type { CompositeScreenProps } from '@react-navigation/native';
+import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useApp } from '../context/AppContext';
+import type { MainTabParamList, RootStackParamList } from '../navigation/types';
+import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
+import { analyzeIngredients } from '../utils/analyzer';
+
+type Props = CompositeScreenProps<
+  BottomTabScreenProps<MainTabParamList, 'Shelf'>,
+  NativeStackScreenProps<RootStackParamList>
+>;
+
+type ShelfFilter = 'all' | 'attention' | 'safe';
+
+export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
+  const { shelf, profile } = useApp();
+  const [filter, setFilter] = useState<ShelfFilter>('all');
+
+  const evaluatedItems = useMemo(() => {
+    return shelf.map((item) => {
+      const analysis = analyzeIngredients({
+        productName: item.name,
+        productMeta: item.meta,
+        rawText: item.rawIngredients,
+        profile,
+      });
+      return { item, analysis };
+    });
+  }, [shelf, profile]);
+
+  const safeCount = useMemo(
+    () => evaluatedItems.filter((x) => x.analysis.score >= 50).length,
+    [evaluatedItems]
+  );
+  const swapCount = evaluatedItems.length - safeCount;
+
+  const filteredItems = useMemo(() => {
+    if (filter === 'safe') {
+      return evaluatedItems.filter((x) => x.analysis.score >= 50);
+    }
+    if (filter === 'attention') {
+      return evaluatedItems.filter((x) => x.analysis.score < 50);
+    }
+    return evaluatedItems;
+  }, [evaluatedItems, filter]);
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      <StatusBar style="dark" />
+      <ScrollView
+        style={styles.flex}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Header */}
+        <View style={styles.headerRow}>
+          <Text style={styles.headline}>My Shelf</Text>
+          <View style={styles.countPill}>
+            <Text style={styles.countPillText}>
+              {evaluatedItems.length}{' '}
+              {evaluatedItems.length === 1 ? 'product' : 'products'}
+            </Text>
+          </View>
+        </View>
+
+        {/* Summary Banner */}
+        <View style={styles.summaryBanner}>
+          <Text style={styles.summaryText}>
+            {safeCount} of {evaluatedItems.length} products are safe •{' '}
+            <Text style={styles.summaryWarn}>{swapCount} need a swap</Text>
+          </Text>
+          <View style={styles.progressTrack}>
+            {safeCount > 0 && (
+              <View
+                style={[
+                  styles.progressSegment,
+                  { flex: safeCount, backgroundColor: COLORS.emeraldGlow },
+                ]}
+              />
+            )}
+            {swapCount > 0 && (
+              <View
+                style={[
+                  styles.progressSegment,
+                  { flex: swapCount, backgroundColor: COLORS.coral },
+                ]}
+              />
+            )}
+          </View>
+        </View>
+
+        {/* Filter Segmented Bar */}
+        <View style={styles.filterTrack}>
+          {(
+            [
+              { key: 'all', label: `All (${evaluatedItems.length})` },
+              { key: 'attention', label: `Needs attention (${swapCount})` },
+              { key: 'safe', label: `Safe (${safeCount})` },
+            ] as { key: ShelfFilter; label: string }[]
+          ).map((tab) => {
+            const active = filter === tab.key;
+            return (
+              <TouchableOpacity
+                key={tab.key}
+                activeOpacity={0.84}
+                onPress={() => setFilter(tab.key)}
+                style={[styles.filterBtn, active && styles.filterBtnActive]}
+              >
+                <Text
+                  style={[
+                    styles.filterLabel,
+                    active && styles.filterLabelActive,
+                  ]}
+                  numberOfLines={2}
+                >
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* Product List */}
+        {filteredItems.length > 0 ? (
+          <View style={styles.list}>
+            {filteredItems.map(({ item, analysis }) => {
+              const needsSwap = analysis.score < 50;
+              const isCaution = analysis.score >= 50 && analysis.score < 75;
+
+              const scoreBoxStyle = needsSwap
+                ? {
+                    bg: COLORS.coralSoft,
+                    border: COLORS.coralBorder,
+                    text: COLORS.coralText,
+                  }
+                : isCaution
+                  ? {
+                      bg: COLORS.amberSoft,
+                      border: COLORS.amberBorder,
+                      text: COLORS.amberText,
+                    }
+                  : {
+                      bg: COLORS.safeSoft,
+                      border: COLORS.safeBorder,
+                      text: COLORS.emeraldText,
+                    };
+
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  activeOpacity={0.84}
+                  onPress={() =>
+                    navigation.navigate('Result', {
+                      productName: item.name,
+                      productMeta: item.meta,
+                      category: item.category,
+                      rawIngredients: item.rawIngredients,
+                      photoUri: item.photoUri,
+                      shelfItemId: item.id,
+                    })
+                  }
+                  style={styles.productCard}
+                >
+                  <View style={styles.scoreWrap}>
+                    <View
+                      style={[
+                        styles.scoreSquare,
+                        {
+                          backgroundColor: scoreBoxStyle.bg,
+                          borderColor: scoreBoxStyle.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.scoreText,
+                          { color: scoreBoxStyle.text },
+                        ]}
+                      >
+                        {analysis.score}
+                      </Text>
+                    </View>
+                    {item.photoUri && (
+                      <Image
+                        source={{ uri: item.photoUri }}
+                        style={styles.photoDot}
+                      />
+                    )}
+                  </View>
+
+                  <View style={styles.cardMiddle}>
+                    <Text style={styles.productName} numberOfLines={1}>
+                      {item.name}
+                    </Text>
+                    <View style={styles.metaRow}>
+                      <View style={styles.categoryTag}>
+                        <Text style={styles.categoryText}>{item.category}</Text>
+                      </View>
+                      <Text style={styles.timeText}>{item.scannedAtLabel}</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.cardRight}>
+                    <View
+                      style={[
+                        styles.statusPill,
+                        needsSwap
+                          ? styles.statusPillDanger
+                          : styles.statusPillSafe,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.statusPillText,
+                          needsSwap
+                            ? styles.statusTextDanger
+                            : styles.statusTextSafe,
+                        ]}
+                      >
+                        {needsSwap ? 'Swap Recommended' : 'Skin Safe'}
+                      </Text>
+                    </View>
+                    <Text style={styles.viewScanText}>View scan →</Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : (
+          <View style={styles.emptyCard}>
+            <Ionicons
+              name="bookmark-outline"
+              size={28}
+              color={COLORS.textMuted}
+            />
+            <Text style={styles.emptyTitle}>No products in this filter</Text>
+            <Text style={styles.emptyBody}>
+              Scan a new skincare label to see it scored and tracked on your
+              shelf automatically.
+            </Text>
+            <TouchableOpacity
+              style={styles.emptyBtn}
+              onPress={() => navigation.navigate('Scan')}
+            >
+              <Text style={styles.emptyBtnText}>Go to Scan</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+};
+
+const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.creamBg,
+  },
+  scrollContent: {
+    paddingHorizontal: SPACING.xl,
+    paddingTop: SPACING.md,
+    paddingBottom: SPACING.xxl,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.md,
+  },
+  headline: {
+    fontSize: 30,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
+    fontFamily: SERIF_FONT,
+  },
+  countPill: {
+    backgroundColor: COLORS.emeraldSoft,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  countPillText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: COLORS.emeraldText,
+  },
+  summaryBanner: {
+    backgroundColor: COLORS.forestCard,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.lg,
+    gap: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  summaryText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.textOnDark,
+  },
+  summaryWarn: {
+    color: '#F79A84',
+  },
+  progressTrack: {
+    flexDirection: 'row',
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+    backgroundColor: COLORS.forestTrack,
+    gap: 2,
+  },
+  progressSegment: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  filterTrack: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.cardWhite,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    padding: 4,
+    marginBottom: SPACING.lg,
+  },
+  filterBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: RADIUS.lg,
+  },
+  filterBtnActive: {
+    backgroundColor: COLORS.forestCard,
+  },
+  filterLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+  },
+  filterLabelActive: {
+    color: COLORS.textOnDark,
+  },
+  list: {
+    gap: SPACING.md,
+  },
+  productCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.md,
+    backgroundColor: COLORS.cardWhite,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    padding: SPACING.md,
+    ...SHADOW,
+  },
+  scoreWrap: {
+    position: 'relative',
+  },
+  scoreSquare: {
+    width: 48,
+    height: 48,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scoreText: {
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  photoDot: {
+    position: 'absolute',
+    bottom: -4,
+    right: -4,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: COLORS.cardWhite,
+  },
+  cardMiddle: {
+    flex: 1,
+    gap: 5,
+  },
+  productName: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  categoryTag: {
+    backgroundColor: COLORS.neutralSoft,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  categoryText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  timeText: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    fontWeight: '500',
+  },
+  cardRight: {
+    alignItems: 'flex-end',
+    gap: 6,
+  },
+  statusPill: {
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  statusPillDanger: {
+    backgroundColor: COLORS.coralSoft,
+  },
+  statusPillSafe: {
+    backgroundColor: COLORS.safeSoft,
+  },
+  statusPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  statusTextDanger: {
+    color: COLORS.coralText,
+  },
+  statusTextSafe: {
+    color: COLORS.emeraldText,
+  },
+  viewScanText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.emeraldText,
+  },
+  emptyCard: {
+    backgroundColor: COLORS.cardWhite,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    padding: SPACING.xxl,
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+  },
+  emptyBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+  },
+  emptyBtn: {
+    backgroundColor: COLORS.forestCard,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    marginTop: SPACING.xs,
+  },
+  emptyBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textOnDark,
+  },
+});
