@@ -12,7 +12,8 @@ import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useApp } from '../context/AppContext';
+import { LegalModal, type LegalTab } from '../components/LegalModal';
+import { FREE_SCAN_LIMIT, useApp } from '../context/AppContext';
 import { useI18n, type TranslationKey } from '../i18n';
 import type { RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SERIF_FONT, SPACING } from '../theme/theme';
@@ -67,9 +68,10 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
     title: string;
     body: string;
   } | null>(null);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
 
   const exitToMain = () => {
-    if (mode === 'manage') {
+    if (mode === 'manage' || mode === 'limit') {
       navigation.goBack();
     } else {
       completeOnboarding();
@@ -141,6 +143,15 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
             </TouchableOpacity>
           </View>
 
+          {mode === 'limit' && (
+            <View style={styles.limitBanner}>
+              <Ionicons name="lock-closed" size={13} color="#FFD0C4" />
+              <Text style={styles.limitBannerText}>
+                {t('paywall.limitBanner', { limit: FREE_SCAN_LIMIT })}
+              </Text>
+            </View>
+          )}
+
           <Text style={styles.headline}>{t('paywall.headline')}</Text>
 
           {/* Trial Timeline */}
@@ -175,7 +186,11 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
                 />
               </View>
               <Text style={styles.timelineText}>
-                {t('paywall.timeline3', { plan: selectedTitle })}
+                {t('paywall.timeline3', {
+                  plan: selectedTitle,
+                  price: selectedObj.price,
+                  unit: selectedUnit,
+                })}
               </Text>
             </View>
           </View>
@@ -248,7 +263,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
         <Text style={styles.billingCaption}>
           {selectedPlan === 'yearly'
             ? t('paywall.billing.yearly')
-            : t('paywall.billing.preview', {
+            : t('paywall.billing.standard', {
                 price: selectedObj.price,
                 unit: selectedUnit,
               })}
@@ -261,29 +276,25 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
           <Text style={styles.linkDot}>•</Text>
           <TouchableOpacity
             hitSlop={8}
-            onPress={() =>
-              setInfoModal({
-                title: t('paywall.termsTitle'),
-                body: t('paywall.termsBody'),
-              })
-            }
+            onPress={() => setLegalTab('privacy')}
           >
-            <Text style={styles.linkText}>{t('paywall.terms')}</Text>
+            <Text style={styles.linkText}>{t('paywall.privacy')}</Text>
           </TouchableOpacity>
           <Text style={styles.linkDot}>•</Text>
           <TouchableOpacity
             hitSlop={8}
-            onPress={() =>
-              setInfoModal({
-                title: t('paywall.privacyTitle'),
-                body: t('paywall.privacyBody'),
-              })
-            }
+            onPress={() => setLegalTab('terms')}
           >
-            <Text style={styles.linkText}>{t('paywall.privacy')}</Text>
+            <Text style={styles.linkText}>{t('paywall.terms')}</Text>
           </TouchableOpacity>
         </View>
       </View>
+
+      <LegalModal
+        visible={legalTab !== null}
+        initialTab={legalTab ?? 'privacy'}
+        onClose={() => setLegalTab(null)}
+      />
 
       <Modal
         visible={infoModal !== null}
@@ -359,6 +370,24 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.forestSurface,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  limitBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    backgroundColor: 'rgba(228, 94, 62, 0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(228, 94, 62, 0.45)',
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    marginBottom: SPACING.sm,
+  },
+  limitBannerText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFD0C4',
   },
   headline: {
     fontSize: 31,
@@ -481,19 +510,19 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   planPrice: {
-    fontSize: 17,
+    fontSize: 19,
     fontWeight: '800',
     color: COLORS.textPrimary,
   },
   planUnit: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textPrimary,
   },
   planEquiv: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: COLORS.emeraldText,
+    fontSize: 11,
+    fontWeight: '500',
+    color: COLORS.textMuted,
     marginTop: 2,
   },
   bottomArea: {
@@ -522,6 +551,7 @@ const styles = StyleSheet.create({
   },
   linksRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,

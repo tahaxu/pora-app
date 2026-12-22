@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { INITIAL_SHELF_PRODUCTS } from '../data/samples';
+import { clearIngredientTranslationCache } from '../i18n/ingredientTranslation';
 import type {
   IngredientRecord,
   ProPlan,
@@ -18,6 +19,7 @@ import type {
 import { normalizeIngredientKey } from '../utils/analyzer';
 
 const STORAGE_KEY = '@porecheck/state_v1';
+export const FREE_SCAN_LIMIT = 3;
 
 export const DEFAULT_SKIN_PROFILE: SkinProfile = {
   skinType: 'oily',
@@ -31,6 +33,7 @@ interface PersistedState {
   proPlan: ProPlan;
   shelf: ShelfProduct[];
   dynamicIngredients: Record<string, IngredientRecord>;
+  freeScansUsed: number;
 }
 
 export interface SaveShelfInput {
@@ -55,15 +58,24 @@ interface AppContextValue {
   shelf: ShelfProduct[];
   geminiApiKey: string;
   dynamicIngredients: Record<string, IngredientRecord>;
+  freeScansUsed: number;
+  freeScansRemaining: number;
+  canScan: boolean;
   setProfile: (next: SkinProfile) => void;
   mergeDynamicIngredients: (records: IngredientRecord[]) => void;
   completeOnboarding: () => void;
   resetOnboarding: () => void;
   activatePro: (plan: ProPlan) => void;
   restorePurchases: () => boolean;
+  incrementFreeScansUsed: () => void;
   saveToShelf: (item: SaveShelfInput) => ShelfProduct;
+  updateShelfItem: (
+    id: string,
+    updates: { name: string; brand?: string }
+  ) => void;
   removeFromShelf: (id: string) => void;
   findShelfItem: (name: string) => ShelfProduct | undefined;
+  clearAllData: () => Promise<void>;
 }
 
 const ENV_GEMINI_KEY =
@@ -78,18 +90,22 @@ const DEFAULT_PERSISTED: PersistedState = {
   proPlan: 'yearly',
   shelf: INITIAL_SHELF_PRODUCTS,
   dynamicIngredients: {},
+  freeScansUsed: 0,
 };
 
 const AppContext = createContext<AppContextValue>({
   hydrated: false,
   ...DEFAULT_PERSISTED,
   geminiApiKey: ENV_GEMINI_KEY,
+  freeScansRemaining: FREE_SCAN_LIMIT,
+  canScan: true,
   setProfile: () => undefined,
   mergeDynamicIngredients: () => undefined,
   completeOnboarding: () => undefined,
   resetOnboarding: () => undefined,
   activatePro: () => undefined,
   restorePurchases: () => false,
+  incrementFreeScansUsed: () => undefined,
   saveToShelf: (item) => ({
     id: item.id ?? `shelf-${Date.now()}`,
     name: item.name,
@@ -102,8 +118,10 @@ const AppContext = createContext<AppContextValue>({
     officialImageUrl: item.officialImageUrl,
     matchSource: item.matchSource,
   }),
+  updateShelfItem: () => undefined,
   removeFromShelf: () => undefined,
   findShelfItem: () => undefined,
+  clearAllData: async () => undefined,
 });
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
@@ -134,15 +152,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
               parsed.proPlan === 'yearly'
                 ? parsed.proPlan
                 : 'yearly',
-            shelf:
-              Array.isArray(parsed.shelf) && parsed.shelf.length > 0
-                ? parsed.shelf
-                : INITIAL_SHELF_PRODUCTS,
+            shelf: Array.isArray(parsed.shelf)
+              ? parsed.shelf
+              : INITIAL_SHELF_PRODUCTS,
             dynamicIngredients:
               parsed.dynamicIngredients &&
               typeof parsed.dynamicIngredients === 'object'
                 ? parsed.dynamicIngredients
                 : {},
+            freeScansUsed:
+              typeof parsed.freeScansUsed === 'number' &&
+              Number.isFinite(parsed.freeScansUsed) &&
+              parsed.freeScansUsed >= 0
+                ? Math.floor(parsed.freeScansUsed)
+                : 0,
           });
         }
       } catch {
@@ -230,6 +253,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     return state.isPro;
   }, [state.isPro]);
 
+  const incrementFreeScansUsed = useCallback(() => {
+    updateState((prev) => {
+      if (prev.isPro) return prev;
+      return {
+        ...prev,
+        freeScansUsed: prev.freeScansUsed + 1,
+      };
+    });
+  }, [updateState]);
+
   const saveToShelf = useCallback(
     (input: SaveShelfInput): ShelfProduct => {
       const normalizedName = input.name.trim().toLowerCase();
@@ -285,6 +318,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     [updateState]
   );
 
+  const updateShelfItem = useCallback(
+    (id: string, updates: { name: string; brand?: string }) => {
+      const cleanName = updates.name.trim();
+      if (!cleanName) return;
+      const cleanBrand = updates.brand?.trim() || undefined;
+      updateState((prev) => ({
+        ...prev,
+        shelf: prev.shelf.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                name: cleanName,
+                brand: cleanBrand,
+              }
+            : item
+        ),
+      }));
+    },
+    [updateState]
+  );
+
   const removeFromShelf = useCallback(
     (id: string) => {
       updateState((prev) => ({
@@ -306,6 +360,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     [state.shelf]
   );
 
+  const clearAllData = useCallback(async () => {
+    try {
+      await AsyncStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage removal errors.
+    }
+    await clearIngredientTranslationCache();
+    const clearedState: PersistedState = {
+      hasCompletedOnboarding: true,
+      profile: DEFAULT_SKIN_PROFILE,
+      isPro: false,
+      proPlan: 'yearly',
+      shelf: [],
+      dynamicIngredients: {},
+      freeScansUsed: 0,
+    };
+    setState(clearedState);
+    try {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(clearedState));
+    } catch {
+      // Ignore storage write failures.
+    }
+  }, []);
+
+  const freeScansRemaining = Math.max(0, FREE_SCAN_LIMIT - state.freeScansUsed);
+  const canScan = state.isPro || state.freeScansUsed < FREE_SCAN_LIMIT;
+
   const value = useMemo<AppContextValue>(
     () => ({
       hydrated,
@@ -316,28 +397,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       shelf: state.shelf,
       geminiApiKey: ENV_GEMINI_KEY,
       dynamicIngredients: state.dynamicIngredients,
+      freeScansUsed: state.freeScansUsed,
+      freeScansRemaining,
+      canScan,
       setProfile,
       mergeDynamicIngredients,
       completeOnboarding,
       resetOnboarding,
       activatePro,
       restorePurchases,
+      incrementFreeScansUsed,
       saveToShelf,
+      updateShelfItem,
       removeFromShelf,
       findShelfItem,
+      clearAllData,
     }),
     [
       hydrated,
       state,
+      freeScansRemaining,
+      canScan,
       setProfile,
       mergeDynamicIngredients,
       completeOnboarding,
       resetOnboarding,
       activatePro,
       restorePurchases,
+      incrementFreeScansUsed,
       saveToShelf,
+      updateShelfItem,
       removeFromShelf,
       findShelfItem,
+      clearAllData,
     ]
   );
 

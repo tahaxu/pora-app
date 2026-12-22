@@ -1,5 +1,4 @@
 import { Platform } from 'react-native';
-import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import type { IngredientRecord } from '../types/inci';
 import { lookupIngredient, parseIngredientList } from '../utils/analyzer';
@@ -22,11 +21,6 @@ export interface PrepareIngredientsOutcome {
   ignoredNoise?: string[];
   invalidNames?: string[];
   error?: string;
-}
-
-interface PreparedImage {
-  uri: string;
-  base64?: string;
 }
 
 const STRICT_HEADER_REGEX =
@@ -92,34 +86,42 @@ function extractStrictIngredientsFromRawOcr(rawText: string): string[] {
   });
 }
 
-async function prepareImageForOcr(uri: string): Promise<PreparedImage> {
+/**
+ * Reads raw base64 bytes from a URI without resizing, cropping, re-encoding,
+ * or altering the captured photo in any way.
+ */
+async function readRawBase64FromUri(
+  uri: string,
+  fallbackMime = 'image/jpeg'
+): Promise<{ base64?: string; mimeType: string }> {
+  const dataMatch = uri.match(/^data:([^;]+);base64,(.*)$/s);
+  if (dataMatch) {
+    return { mimeType: dataMatch[1] || fallbackMime, base64: dataMatch[2] };
+  }
+
   try {
-    const context = ImageManipulator.manipulate(uri);
-    context.resize({ width: 1200 });
-    const rendered = await context.renderAsync();
-    let result = await rendered.saveAsync({
-      compress: 0.8,
-      format: SaveFormat.JPEG,
-      base64: true,
-    });
-
-    if (result.base64 && result.base64.length > 1_100_000) {
-      const retryCtx = ImageManipulator.manipulate(uri);
-      retryCtx.resize({ width: 900 });
-      const retryRendered = await retryCtx.renderAsync();
-      result = await retryRendered.saveAsync({
-        compress: 0.65,
-        format: SaveFormat.JPEG,
-        base64: true,
-      });
+    if (typeof FileReader === 'undefined') {
+      return { mimeType: fallbackMime };
     }
-
-    return {
-      uri: result.uri || uri,
-      base64: result.base64,
-    };
+    const response = await fetch(uri);
+    const blob = await response.blob();
+    const mimeType = blob.type || fallbackMime;
+    const base64 = await new Promise<string | undefined>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        if (typeof reader.result !== 'string') {
+          resolve(undefined);
+          return;
+        }
+        const commaIdx = reader.result.indexOf(',');
+        resolve(commaIdx >= 0 ? reader.result.slice(commaIdx + 1) : undefined);
+      };
+      reader.onerror = () => resolve(undefined);
+      reader.readAsDataURL(blob);
+    });
+    return { base64, mimeType };
   } catch {
-    return { uri };
+    return { mimeType: fallbackMime };
   }
 }
 
@@ -145,13 +147,16 @@ async function tryNativeOcr(uri: string): Promise<string | null> {
   }
 }
 
-async function tryCloudOcr(base64?: string): Promise<string | null> {
+async function tryCloudOcr(
+  base64?: string,
+  mimeType = 'image/jpeg'
+): Promise<string | null> {
   if (!base64) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 16000);
   try {
     const body =
-      `base64Image=${encodeURIComponent(`data:image/jpeg;base64,${base64}`)}` +
+      `base64Image=${encodeURIComponent(`data:${mimeType};base64,${base64}`)}` +
       '&OCREngine=2&scale=true&detectOrientation=true';
     const res = await fetch('https://api.ocr.space/parse/image', {
       method: 'POST',
@@ -177,24 +182,34 @@ async function tryCloudOcr(base64?: string): Promise<string | null> {
 }
 
 /**
- * Extracts ONLY the real INCI ingredients visible in the photo.
- * Never detects brands automatically and returns an error if no ingredients list is present.
+ * Extracts ONLY the real INCI ingredients visible in the raw photo.
+ * Never resizes, alters, or regenerates the photo, never detects brands
+ * automatically, and returns an error if no ingredients list is present.
  */
 export async function extractIngredientsFromPhoto(params: {
   uri: string;
+  base64?: string;
+  mimeType?: string;
   geminiApiKey?: string;
   onProgress?: (stage: string) => void;
 }): Promise<ExtractIngredientsOutcome> {
-  const { uri, geminiApiKey, onProgress } = params;
+  const { uri, base64, mimeType, geminiApiKey, onProgress } = params;
 
-  onProgress?.('Preparing photo...');
-  const prepared = await prepareImageForOcr(uri);
+  let rawBase64 = base64 && base64.trim() ? base64.trim() : undefined;
+  let resolvedMime = mimeType || 'image/jpeg';
 
-  if (geminiApiKey?.trim() && prepared.base64) {
+  if (!rawBase64) {
+    const read = await readRawBase64FromUri(uri, resolvedMime);
+    rawBase64 = read.base64;
+    resolvedMime = read.mimeType;
+  }
+
+  if (geminiApiKey?.trim() && rawBase64) {
     onProgress?.('Reading ingredients with AI Vision...');
     const ai = await extractIngredientsFromImageWithGemini(
-      prepared.base64,
-      geminiApiKey
+      rawBase64,
+      geminiApiKey,
+      resolvedMime
     );
 
     if (ai.ok && ai.ingredients.length > 0) {
@@ -220,13 +235,13 @@ export async function extractIngredientsFromPhoto(params: {
   }
 
   onProgress?.('Reading text from photo...');
-  let rawOcr = await tryNativeOcr(prepared.uri);
+  let rawOcr = await tryNativeOcr(uri);
   let engine: ExtractIngredientsOutcome['engine'] = rawOcr
     ? 'mlkit_vision'
     : 'none';
 
   if (!rawOcr) {
-    rawOcr = await tryCloudOcr(prepared.base64);
+    rawOcr = await tryCloudOcr(rawBase64, resolvedMime);
     if (rawOcr) engine = 'cloud_ocr';
   }
 

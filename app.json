@@ -8,8 +8,15 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true,
-      "bundleIdentifier": "com.tahaxu.porecheck"
+      "supportsTablet": false,
+      "bundleIdentifier": "com.tahaxu.porecheck",
+      "config": {
+        "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "NSCameraUsageDescription": "PoreCheck, cilt bakım ürünlerinizin içerik listesini taramak ve analiz etmek için kameranıza erişim izni ister.",
+        "NSPhotoLibraryUsageDescription": "PoreCheck, galerinizden seçtiğiniz ürün etiketi fotoğraflarındaki içerik listesini analiz etmek için fotoğraf arşivinize erişim izni ister."
+      }
     },
     "android": {
       "package": "com.tahaxu.porecheck",
@@ -40,8 +47,17 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow PoreCheck to use your camera to scan skincare ingredient labels.",
+          "cameraPermission": "PoreCheck, cilt bakım ürünlerinizin içerik listesini taramak ve analiz etmek için kameranıza erişim izni ister.",
+          "microphonePermission": false,
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "PoreCheck, galerinizden seçtiğiniz ürün etiketi fotoğraflarındaki içerik listesini analiz etmek için fotoğraf arşivinize erişim izni ister.",
+          "cameraPermission": "PoreCheck, cilt bakım ürünlerinizin içerik listesini taramak ve analiz etmek için kameranıza erişim izni ister.",
+          "microphonePermission": false
         }
       ],
       "expo-font"

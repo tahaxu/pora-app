@@ -149,7 +149,8 @@ export interface GeminiOcrExtractionResult {
 
 export async function extractIngredientsFromImageWithGemini(
   base64: string,
-  apiKey: string
+  apiKey: string,
+  mimeType = 'image/jpeg'
 ): Promise<GeminiOcrExtractionResult> {
   const prompt =
     'Inspect this image for a real cosmetic or skincare ingredients list in ANY language (e.g., labeled INGREDIENTS, İÇİNDEKİLER, INGRÉDIENTS, INGREDIENTES, ZUTATEN, or a clear full comma-separated list of skincare/cosmetic ingredients on a back label). ' +
@@ -169,7 +170,7 @@ export async function extractIngredientsFromImageWithGemini(
     apiKey,
     parts: [
       { text: prompt },
-      { inlineData: { mimeType: 'image/jpeg', data: base64 } },
+      { inlineData: { mimeType, data: base64 } },
     ],
     timeoutMs: 26000,
   });

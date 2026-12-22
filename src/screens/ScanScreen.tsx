@@ -21,7 +21,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useIsFocused, type CompositeScreenProps } from '@react-navigation/native';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useApp } from '../context/AppContext';
+import { FREE_SCAN_LIMIT, useApp } from '../context/AppContext';
 import { useI18n } from '../i18n';
 import type { MainTabParamList, RootStackParamList } from '../navigation/types';
 import {
@@ -50,6 +50,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     geminiApiKey,
     dynamicIngredients,
     mergeDynamicIngredients,
+    isPro,
+    freeScansRemaining,
+    canScan,
+    incrementFreeScansUsed,
   } = useApp();
   const { t, languageName } = useI18n();
 
@@ -133,8 +137,16 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
     [rawIngredients]
   );
 
-  const runIngredientExtraction = async (uri: string) => {
-    setCapturedPhotoUri(uri);
+  const openLimitPaywall = () => {
+    navigation.navigate('Paywall', { mode: 'limit' });
+  };
+
+  const runIngredientExtraction = async (input: {
+    uri: string;
+    base64?: string | null;
+    mimeType?: string | null;
+  }) => {
+    setCapturedPhotoUri(input.uri);
     setTorchOn(false);
     setMode('scan');
     setRawIngredients('');
@@ -144,7 +156,9 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
 
     try {
       const outcome = await extractIngredientsFromPhoto({
-        uri,
+        uri: input.uri,
+        base64: input.base64 ?? undefined,
+        mimeType: input.mimeType ?? undefined,
         geminiApiKey,
         onProgress: (stage) => setScanStage(stage),
       });
@@ -166,6 +180,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
   };
 
   const handleRequestCamera = async () => {
+    if (!canScan) {
+      openLimitPaywall();
+      return;
+    }
     setCameraError(null);
     try {
       const response = await requestPermission();
@@ -178,15 +196,24 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
   };
 
   const handleTakePhoto = async () => {
+    if (!canScan) {
+      openLimitPaywall();
+      return;
+    }
     if (!cameraRef.current || isCapturing || isScanning || isAnalyzing) return;
     setIsCapturing(true);
     setCameraError(null);
     try {
       const picture = await cameraRef.current.takePictureAsync({
         quality: 0.85,
+        base64: true,
       });
       if (picture?.uri) {
-        await runIngredientExtraction(picture.uri);
+        await runIngredientExtraction({
+          uri: picture.uri,
+          base64: picture.base64,
+          mimeType: 'image/jpeg',
+        });
       }
     } catch {
       setCameraError(t('scan.errorCapture'));
@@ -196,15 +223,25 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
   };
 
   const handlePickFromGallery = async () => {
+    if (!canScan) {
+      openLimitPaywall();
+      return;
+    }
     if (isScanning || isAnalyzing) return;
     setCameraError(null);
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.85,
+        base64: true,
       });
-      if (!result.canceled && result.assets[0]?.uri) {
-        await runIngredientExtraction(result.assets[0].uri);
+      const asset = !result.canceled ? result.assets[0] : undefined;
+      if (asset?.uri) {
+        await runIngredientExtraction({
+          uri: asset.uri,
+          base64: asset.base64,
+          mimeType: asset.mimeType,
+        });
       }
     } catch {
       setCameraError(t('scan.errorGallery'));
@@ -228,6 +265,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
   };
 
   const handleAnalyze = async () => {
+    if (!canScan) {
+      openLimitPaywall();
+      return;
+    }
     if (isScanning || isAnalyzing) return;
 
     setErrorMessage(null);
@@ -297,6 +338,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
         matchSource,
       });
 
+      if (!isPro) {
+        incrementFreeScansUsed();
+      }
+
       navigation.navigate('Result', {
         productName: saved.name,
         brand: saved.brand,
@@ -365,6 +410,52 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
                 <Text style={styles.counterSubLine}>{t('scan.detected')}</Text>
               </View>
             </View>
+
+            {/* Free Scan Quota Banner */}
+            {!isPro && (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                onPress={openLimitPaywall}
+                style={[
+                  styles.quotaBanner,
+                  !canScan && styles.quotaBannerExhausted,
+                ]}
+              >
+                <View style={styles.quotaLeft}>
+                  <Ionicons
+                    name={canScan ? 'sparkles-outline' : 'lock-closed-outline'}
+                    size={14}
+                    color={canScan ? COLORS.emeraldGlow : '#F79A84'}
+                  />
+                  <Text
+                    style={[
+                      styles.quotaText,
+                      !canScan && styles.quotaTextExhausted,
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {canScan
+                      ? t('scan.freeScansLeft', {
+                          remaining: freeScansRemaining,
+                          limit: FREE_SCAN_LIMIT,
+                        })
+                      : t('scan.freeScansExhausted', {
+                          limit: FREE_SCAN_LIMIT,
+                        })}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.upgradeMiniPill,
+                    !canScan && styles.upgradeMiniPillUrgent,
+                  ]}
+                >
+                  <Text style={styles.upgradeMiniText}>
+                    {t('scan.upgradePill')}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
 
             {/* Segmented Mode Switcher */}
             <View style={styles.switcherTrack}>
@@ -889,14 +980,20 @@ export const ScanScreen: React.FC<Props> = ({ navigation }) => {
               {busy ? (
                 <ActivityIndicator size="small" color={COLORS.textOnDark} />
               ) : (
-                <Ionicons name="sparkles" size={18} color={COLORS.textOnDark} />
+                <Ionicons
+                  name={!canScan ? 'lock-closed' : 'sparkles'}
+                  size={18}
+                  color={COLORS.textOnDark}
+                />
               )}
               <Text style={styles.analyzeBtnText}>
                 {isScanning
                   ? t('scan.ctaReading')
                   : isAnalyzing
                     ? analyzeStage || t('scan.ctaVerifying')
-                    : t('scan.ctaAnalyze')}
+                    : !canScan
+                      ? t('scan.ctaUnlockPro')
+                      : t('scan.ctaAnalyze')}
               </Text>
             </TouchableOpacity>
           </View>
@@ -987,6 +1084,52 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.textOnDarkMuted,
     marginLeft: 10,
+  },
+  quotaBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.forestSurface,
+    borderWidth: 1,
+    borderColor: COLORS.forestBorder,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 10,
+    marginBottom: SPACING.md,
+  },
+  quotaBannerExhausted: {
+    backgroundColor: 'rgba(228, 94, 62, 0.14)',
+    borderColor: 'rgba(228, 94, 62, 0.45)',
+  },
+  quotaLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  quotaText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: COLORS.textOnDark,
+  },
+  quotaTextExhausted: {
+    color: '#FFD0C4',
+  },
+  upgradeMiniPill: {
+    backgroundColor: COLORS.emerald,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  upgradeMiniPillUrgent: {
+    backgroundColor: COLORS.coral,
+  },
+  upgradeMiniText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.textOnDark,
   },
   switcherTrack: {
     flexDirection: 'row',

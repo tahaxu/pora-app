@@ -14,7 +14,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useApp } from '../context/AppContext';
+import { LegalModal } from '../components/LegalModal';
+import { FREE_SCAN_LIMIT, useApp } from '../context/AppContext';
 import {
   SUPPORTED_LANGUAGES,
   concernLabel,
@@ -35,8 +36,10 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
     profile,
     isPro,
     proPlan,
+    freeScansRemaining,
     restorePurchases,
     resetOnboarding,
+    clearAllData,
   } = useApp();
   const { t, language, setLanguage } = useI18n();
   const currentLangMeta = getLanguageMeta(language);
@@ -45,6 +48,8 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
     title: string;
     body: string;
   } | null>(null);
+  const [legalModalVisible, setLegalModalVisible] = useState(false);
+  const [clearModalVisible, setClearModalVisible] = useState(false);
   const [languageModalVisible, setLanguageModalVisible] = useState(false);
   const [rateModalVisible, setRateModalVisible] = useState(false);
   const [rating, setRating] = useState(5);
@@ -61,7 +66,10 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
     ? proPlan === 'yearly'
       ? t('profile.proActiveYearly')
       : t('profile.proActivePlan', { plan: localizedPlan })
-    : t('profile.proFree');
+    : t('profile.proFree', {
+        remaining: freeScansRemaining,
+        limit: FREE_SCAN_LIMIT,
+      });
 
   const handleRestore = () => {
     const found = restorePurchases();
@@ -82,6 +90,15 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
         routes: [{ name: 'Welcome' }],
       });
     }
+  };
+
+  const handleConfirmClearData = async () => {
+    await clearAllData();
+    setClearModalVisible(false);
+    setInfoModal({
+      title: t('profile.clearDataDoneTitle'),
+      body: t('profile.clearDataDoneBody'),
+    });
   };
 
   return (
@@ -199,12 +216,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
           <SettingsRow
             icon="shield-checkmark-outline"
             label={t('profile.privacy')}
-            onPress={() =>
-              setInfoModal({
-                title: t('profile.privacy'),
-                body: t('profile.privacyBody'),
-              })
-            }
+            onPress={() => setLegalModalVisible(true)}
           />
           <View style={styles.rowDivider} />
           <SettingsRow
@@ -223,10 +235,63 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
             label={t('profile.replay')}
             onPress={handleReplayOnboarding}
           />
+          <View style={styles.rowDivider} />
+          <SettingsRow
+            icon="trash-outline"
+            label={t('profile.clearData')}
+            danger
+            onPress={() => setClearModalVisible(true)}
+          />
         </View>
 
         <Text style={styles.versionFooter}>{t('profile.footer')}</Text>
       </ScrollView>
+
+      <LegalModal
+        visible={legalModalVisible}
+        initialTab="privacy"
+        onClose={() => setLegalModalVisible(false)}
+      />
+
+      {/* Clear All Data Confirmation Modal */}
+      <Modal
+        visible={clearModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setClearModalVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setClearModalVisible(false)}
+        >
+          <Pressable style={styles.modalCard} onPress={() => undefined}>
+            <Text style={styles.modalTitle}>
+              {t('profile.clearDataTitle')}
+            </Text>
+            <Text style={styles.modalBody}>{t('profile.clearDataBody')}</Text>
+            <View style={styles.confirmBtnRow}>
+              <TouchableOpacity
+                activeOpacity={0.82}
+                style={styles.modalCancelBtn}
+                onPress={() => setClearModalVisible(false)}
+              >
+                <Text style={styles.modalCancelText}>
+                  {t('common.cancel')}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                activeOpacity={0.86}
+                style={styles.modalDangerBtn}
+                onPress={() => void handleConfirmClearData()}
+              >
+                <Text style={styles.modalBtnText}>
+                  {t('profile.clearDataConfirm')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {/* Language Selector Modal */}
       <Modal
@@ -387,19 +452,32 @@ const SettingsRow: React.FC<{
   icon: keyof typeof Ionicons.glyphMap;
   label: string;
   value?: string;
+  danger?: boolean;
   onPress: () => void;
-}> = ({ icon, label, value, onPress }) => (
+}> = ({ icon, label, value, danger, onPress }) => (
   <TouchableOpacity
     activeOpacity={0.78}
     onPress={onPress}
     style={styles.settingsRow}
   >
-    <Ionicons name={icon} size={18} color={COLORS.textSecondary} />
+    <Ionicons
+      name={icon}
+      size={18}
+      color={danger ? COLORS.coral : COLORS.textSecondary}
+    />
     <View style={styles.settingsTextCol}>
-      <Text style={styles.settingsLabel}>{label}</Text>
+      <Text
+        style={[styles.settingsLabel, danger && styles.settingsLabelDanger]}
+      >
+        {label}
+      </Text>
     </View>
     {value ? <Text style={styles.settingsValue}>{value}</Text> : null}
-    <Ionicons name="chevron-forward" size={17} color={COLORS.textMuted} />
+    <Ionicons
+      name="chevron-forward"
+      size={17}
+      color={danger ? COLORS.coral : COLORS.textMuted}
+    />
   </TouchableOpacity>
 );
 
@@ -557,6 +635,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.textPrimary,
   },
+  settingsLabelDanger: {
+    color: COLORS.coralText,
+  },
   settingsValue: {
     fontSize: 13.5,
     fontWeight: '600',
@@ -585,6 +666,29 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.xl,
     padding: SPACING.xl,
     gap: SPACING.md,
+  },
+  confirmBtnRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    backgroundColor: COLORS.neutralSoft,
+    borderRadius: RADIUS.md,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  modalDangerBtn: {
+    flex: 1,
+    backgroundColor: COLORS.coral,
+    borderRadius: RADIUS.md,
+    paddingVertical: 12,
+    alignItems: 'center',
   },
   langModalCard: {
     backgroundColor: COLORS.cardWhite,

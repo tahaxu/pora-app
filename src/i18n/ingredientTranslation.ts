@@ -29,6 +29,24 @@ function notify() {
   listeners.forEach((fn) => fn());
 }
 
+/** Wipes all cached AI ingredient translations from memory and AsyncStorage. */
+export async function clearIngredientTranslationCache(): Promise<void> {
+  for (const key of Object.keys(memoryCache)) {
+    delete memoryCache[key as LanguageCode];
+  }
+  hydratedLanguages.clear();
+  notify();
+  try {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const cacheKeys = allKeys.filter((k) => k.startsWith(CACHE_PREFIX));
+    if (cacheKeys.length > 0) {
+      await AsyncStorage.multiRemove(cacheKeys);
+    }
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
+
 function fingerprint(record: IngredientRecord): string {
   const src = `${record.quickVerdict}|${record.whyItAffectsYou}`;
   let hash = 0;

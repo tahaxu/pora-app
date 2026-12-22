@@ -1,9 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   Image,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -17,6 +22,7 @@ import { useApp } from '../context/AppContext';
 import { categoryLabel, localizeScannedAt, useI18n } from '../i18n';
 import type { MainTabParamList, RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
+import type { ShelfProduct } from '../types/inci';
 import { analyzeIngredients } from '../utils/analyzer';
 
 type Props = CompositeScreenProps<
@@ -27,9 +33,39 @@ type Props = CompositeScreenProps<
 type ShelfFilter = 'all' | 'attention' | 'safe';
 
 export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
-  const { shelf, profile, dynamicIngredients } = useApp();
+  const { shelf, profile, dynamicIngredients, updateShelfItem } = useApp();
   const { t } = useI18n();
   const [filter, setFilter] = useState<ShelfFilter>('all');
+  const [editingItem, setEditingItem] = useState<ShelfProduct | null>(null);
+  const [draftBrand, setDraftBrand] = useState('');
+  const [draftName, setDraftName] = useState('');
+  const [editError, setEditError] = useState(false);
+
+  const openEditModal = (item: ShelfProduct) => {
+    setEditingItem(item);
+    setDraftBrand(item.brand ?? '');
+    setDraftName(item.name);
+    setEditError(false);
+  };
+
+  const closeEditModal = () => {
+    setEditingItem(null);
+    setEditError(false);
+  };
+
+  const handleSaveEdit = () => {
+    if (!editingItem) return;
+    const cleanName = draftName.trim();
+    if (!cleanName) {
+      setEditError(true);
+      return;
+    }
+    updateShelfItem(editingItem.id, {
+      name: cleanName,
+      brand: draftBrand.trim() || undefined,
+    });
+    closeEditModal();
+  };
 
   const evaluatedItems = useMemo(() => {
     return shelf.map((item) => {
@@ -291,9 +327,30 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                           : t('shelf.statusSafe')}
                       </Text>
                     </View>
-                    <Text style={styles.viewScanText}>
-                      {t('shelf.viewScan')}
-                    </Text>
+                    <View style={styles.cardActionsRow}>
+                      <TouchableOpacity
+                        accessibilityLabel={t('shelf.editProduct')}
+                        hitSlop={6}
+                        activeOpacity={0.78}
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          openEditModal(item);
+                        }}
+                        style={styles.editIconBtn}
+                      >
+                        <Ionicons
+                          name="pencil-outline"
+                          size={13}
+                          color={COLORS.emeraldText}
+                        />
+                        <Text style={styles.editIconText}>
+                          {t('common.edit')}
+                        </Text>
+                      </TouchableOpacity>
+                      <Text style={styles.viewScanText}>
+                        {t('shelf.viewScan')}
+                      </Text>
+                    </View>
                   </View>
                 </TouchableOpacity>
               );
@@ -317,6 +374,83 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
           </View>
         )}
       </ScrollView>
+
+      {/* Edit Brand & Product Name Modal */}
+      <Modal
+        visible={editingItem !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={closeEditModal}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <Pressable style={styles.modalBackdropPress} onPress={closeEditModal}>
+            <Pressable style={styles.modalCard} onPress={() => undefined}>
+              <Text style={styles.modalTitle}>
+                {t('shelf.editModalTitle')}
+              </Text>
+
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>
+                  {t('shelf.editBrandLabel')}
+                </Text>
+                <TextInput
+                  value={draftBrand}
+                  onChangeText={setDraftBrand}
+                  placeholder={t('scan.brandPlaceholder')}
+                  placeholderTextColor={COLORS.textMuted}
+                  style={styles.modalInput}
+                />
+              </View>
+
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>
+                  {t('shelf.editNameLabel')}
+                </Text>
+                <TextInput
+                  value={draftName}
+                  onChangeText={(text) => {
+                    setDraftName(text);
+                    if (editError && text.trim()) setEditError(false);
+                  }}
+                  placeholder={t('scan.productPlaceholder')}
+                  placeholderTextColor={COLORS.textMuted}
+                  style={[
+                    styles.modalInput,
+                    editError && styles.modalInputError,
+                  ]}
+                />
+                {editError && (
+                  <Text style={styles.fieldError}>
+                    {t('shelf.editNameRequired')}
+                  </Text>
+                )}
+              </View>
+
+              <View style={styles.modalBtnRow}>
+                <TouchableOpacity
+                  activeOpacity={0.82}
+                  style={styles.modalCancelBtn}
+                  onPress={closeEditModal}
+                >
+                  <Text style={styles.modalCancelText}>
+                    {t('common.cancel')}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.86}
+                  style={styles.modalSaveBtn}
+                  onPress={handleSaveEdit}
+                >
+                  <Text style={styles.modalSaveText}>{t('common.save')}</Text>
+                </TouchableOpacity>
+              </View>
+            </Pressable>
+          </Pressable>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -578,6 +712,102 @@ const styles = StyleSheet.create({
   },
   emptyBtnText: {
     fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textOnDark,
+  },
+  cardActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  editIconBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: COLORS.emeraldSoft,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  editIconText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.emeraldText,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: COLORS.backdrop,
+  },
+  modalBackdropPress: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: SPACING.xl,
+  },
+  modalCard: {
+    backgroundColor: COLORS.cardWhite,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.xl,
+    gap: SPACING.md,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+    fontFamily: SERIF_FONT,
+  },
+  fieldGroup: {
+    gap: 6,
+  },
+  fieldLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    color: COLORS.textMuted,
+  },
+  modalInput: {
+    backgroundColor: COLORS.creamBg,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 11,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
+  },
+  modalInputError: {
+    borderColor: COLORS.coral,
+  },
+  fieldError: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.coralText,
+  },
+  modalBtnRow: {
+    flexDirection: 'row',
+    gap: SPACING.sm,
+    marginTop: 4,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    backgroundColor: COLORS.neutralSoft,
+    borderRadius: RADIUS.md,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.textSecondary,
+  },
+  modalSaveBtn: {
+    flex: 1,
+    backgroundColor: COLORS.forestCard,
+    borderRadius: RADIUS.md,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  modalSaveText: {
+    fontSize: 14,
     fontWeight: '700',
     color: COLORS.textOnDark,
   },
