@@ -40,3 +40,14 @@ npm run build:web
 ```
 
 [vercel.json](./vercel.json) yapılandırması `npx expo export --platform web` komutuyla `dist/` çıktısını yayınlar ve tüm rotaları `index.html` dosyasına yönlendirir.
+
+## Android APK Oluşturma (EAS Build)
+
+[eas.json](./eas.json) içindeki `preview` profili doğrudan cihaza kurulabilir `.apk` üretecek şekilde yapılandırılmıştır (`android.package`: `com.tahaxu.porecheck`):
+
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest build -p android --profile preview
+```
+
+Derleme tamamlandığında EAS tarafından verilen bağlantıdan veya QR koddan `.apk` dosyasını Android cihazınıza indirip doğrudan kurabilirsiniz.

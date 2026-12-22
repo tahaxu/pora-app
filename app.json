@@ -12,9 +12,11 @@
       "backgroundColor": "#0D2B20"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.tahaxu.porecheck"
     },
     "android": {
+      "package": "com.tahaxu.porecheck",
       "adaptiveIcon": {
         "backgroundColor": "#0D2B20",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -33,7 +35,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow PoreCheck to use your camera to scan skincare ingredient labels."
+          "cameraPermission": "Allow PoreCheck to use your camera to scan skincare ingredient labels.",
+          "recordAudioAndroid": false
         }
       ]
     ]
