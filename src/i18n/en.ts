@@ -403,11 +403,11 @@ export const en = {
   'profile.clearData': 'Clear All Data',
   'profile.clearDataTitle': 'Clear All Data?',
   'profile.clearDataBody':
-    'This permanently deletes your saved shelf products, scan history, dynamic AI ingredient cache, skin profile preferences, and resets your free scan counter on this device.',
+    'This permanently deletes your saved shelf products and resets your skin profile preferences on this device. Your free scan counter and subscription status will not be affected.',
   'profile.clearDataConfirm': 'Clear Data',
   'profile.clearDataDoneTitle': 'Data Cleared',
   'profile.clearDataDoneBody':
-    'All local PoreCheck data has been cleared from this device.',
+    'Your saved shelf products and skin profile preferences have been cleared from this device.',
   'profile.footer': 'PoreCheck v1.0 • No account needed',
   'profile.rateTitle': 'Enjoying PoreCheck?',
   'profile.rateThanks':

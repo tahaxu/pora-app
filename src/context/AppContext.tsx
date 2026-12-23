@@ -8,7 +8,6 @@ import React, {
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { INITIAL_SHELF_PRODUCTS } from '../data/samples';
-import { clearIngredientTranslationCache } from '../i18n/ingredientTranslation';
 import {
   getCustomerInfoSafe,
   hasActiveProEntitlement,
@@ -472,26 +471,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const clearAllData = useCallback(async () => {
+    const nextState = await new Promise<PersistedState>((resolve) => {
+      setState((prev) => {
+        const updated: PersistedState = {
+          ...prev,
+          profile: {
+            skinType: DEFAULT_SKIN_PROFILE.skinType,
+            concerns: [...DEFAULT_SKIN_PROFILE.concerns],
+          },
+          shelf: [],
+        };
+        resolve(updated);
+        return updated;
+      });
+    });
     try {
-      await AsyncStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage removal errors.
-    }
-    await clearIngredientTranslationCache();
-    await cancelTrialReminderNotifications();
-    const clearedState: PersistedState = {
-      hasCompletedOnboarding: true,
-      profile: DEFAULT_SKIN_PROFILE,
-      isPro: false,
-      proPlan: 'yearly',
-      shelf: [],
-      dynamicIngredients: {},
-      freeScansUsed: 0,
-      unlockedSearchIds: [],
-    };
-    setState(clearedState);
-    try {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(clearedState));
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(nextState));
     } catch {
       // Ignore storage write failures.
     }
