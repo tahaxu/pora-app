@@ -35,7 +35,7 @@ export const OnboardingConcernsScreen: React.FC<Props> = ({
   route,
 }) => {
   const mode = route.params?.mode ?? 'onboarding';
-  const { profile, setProfile } = useApp();
+  const { profile, setProfile, isPro, completeOnboarding } = useApp();
   const { t } = useI18n();
   const [selected, setSelected] = useState<SkinConcern[]>(profile.concerns);
 
@@ -52,6 +52,12 @@ export const OnboardingConcernsScreen: React.FC<Props> = ({
     });
     if (mode === 'edit') {
       navigation.goBack();
+    } else if (isPro) {
+      completeOnboarding();
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'MainTabs', params: { screen: 'Scan' } }],
+      });
     } else {
       navigation.navigate('Paywall', { mode: 'onboarding' });
     }

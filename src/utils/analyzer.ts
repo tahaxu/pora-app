@@ -273,7 +273,7 @@ export function analyzeIngredients(params: {
   const neutral = analyzed.filter((item) => item.status === 'neutral');
 
   let score: number;
-  if (parsedNames.length === 0) {
+  if (parsedNames.length === 0 || (watchOut.length === 0 && safeCount === 0)) {
     score = 0;
   } else if (watchOut.length === 0) {
     score = Math.min(96, 86 + Math.min(10, beneficialCount * 2));

@@ -91,7 +91,8 @@ const PLAN_OPTIONS: PlanOption[] = [
 
 function formatWeeklyEquiv(
   pkg: PurchasesPackage,
-  plan: ProPlan
+  plan: ProPlan,
+  locale: string
 ): string | undefined {
   if (plan === 'weekly') return undefined;
   if (pkg.product.pricePerWeekString) {
@@ -107,7 +108,7 @@ function formatWeeklyEquiv(
   }
   const perWeek = plan === 'yearly' ? numeric / 52 : numeric / 4.33;
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat(locale, {
       style: 'currency',
       currency: pkg.product.currencyCode || 'USD',
     }).format(perWeek);
@@ -122,7 +123,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
   const insets = useSafeAreaInsets();
   const { proPlan, isPro, syncProStatus, completeOnboarding, restorePurchases } =
     useApp();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const initialPlanRef = useRef<ProPlan>(proPlan);
   const [rcPackages, setRcPackages] = useState<PurchasesPackage[]>([]);
@@ -148,11 +149,17 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
         if (!active || packages.length === 0) return;
         setRcPackages(packages);
         const preferred =
-          packages.find((pkg) => isAnnualPackage(pkg)) ??
-          packages.find(
-            (pkg) => packageToProPlan(pkg) === initialPlanRef.current
-          ) ??
-          packages[0];
+          mode === 'manage'
+            ? packages.find(
+                (pkg) => packageToProPlan(pkg) === initialPlanRef.current
+              ) ??
+              packages.find((pkg) => isAnnualPackage(pkg)) ??
+              packages[0]
+            : packages.find((pkg) => isAnnualPackage(pkg)) ??
+              packages.find(
+                (pkg) => packageToProPlan(pkg) === initialPlanRef.current
+              ) ??
+              packages[0];
         if (preferred) {
           setSelectedPackageId(preferred.identifier);
           setSelectedPlan(packageToProPlan(preferred));
@@ -164,7 +171,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [mode]);
 
   const displayPlans = useMemo<DisplayPlan[]>(() => {
     if (rcPackages.length > 0) {
@@ -181,7 +188,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
           subtitleKey: isAnnual ? 'paywall.yearly.subtitle' : meta.subtitleKey,
           price: pkg.product.priceString,
           unitKey: isAnnual ? 'paywall.unit.year' : meta.unitKey,
-          weeklyEquivPrice: formatWeeklyEquiv(pkg, planKey),
+          weeklyEquivPrice: formatWeeklyEquiv(pkg, planKey, locale),
           badgeKey: isAnnual ? 'paywall.yearly.badge' : undefined,
           rcPackage: pkg,
         };
@@ -198,7 +205,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
       weeklyEquivPrice: item.weeklyEquivPrice,
       badgeKey: item.badgeKey,
     }));
-  }, [rcPackages]);
+  }, [rcPackages, locale]);
 
   const selectedDisplay =
     displayPlans.find((item) =>
@@ -206,6 +213,19 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
         ? item.id === selectedPackageId
         : item.planKey === selectedPlan
     ) ?? displayPlans[0];
+
+  const zeroPriceFormatted = useMemo(() => {
+    const currencyCode = selectedDisplay.rcPackage?.product.currencyCode;
+    if (!currencyCode) return '$0.00';
+    try {
+      return new Intl.NumberFormat(locale, {
+        style: 'currency',
+        currency: currencyCode,
+      }).format(0);
+    } catch {
+      return '$0.00';
+    }
+  }, [selectedDisplay.rcPackage, locale]);
 
   const isAnnualSelected = selectedDisplay.isAnnual;
   const selectedTitle = t(selectedDisplay.titleKey);
@@ -279,7 +299,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
             });
           }
         } else if (res.cancelled) {
-          await cancelTrialReminderNotifications();
+          // User dismissed payment sheet; do nothing.
         } else {
           setInfoModal({
             title: t('paywall.purchaseErrorTitle'),
@@ -389,7 +409,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
                   <Text style={styles.timelineTextBold}>
                     {t('paywall.timeline1')}
                   </Text>
-                  <Text style={styles.timelinePrice}>$0.00</Text>
+                  <Text style={styles.timelinePrice}>{zeroPriceFormatted}</Text>
                 </View>
 
                 <View style={styles.timelineRow}>

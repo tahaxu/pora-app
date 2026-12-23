@@ -7,7 +7,6 @@ import React, {
   useState,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { INITIAL_SHELF_PRODUCTS } from '../data/samples';
 import {
   getCustomerInfoSafe,
   hasActiveProEntitlement,
@@ -30,6 +29,14 @@ import type {
 import { normalizeIngredientKey } from '../utils/analyzer';
 
 const STORAGE_KEY = '@porecheck/state_v1';
+const LEGACY_SEEDED_SHELF_IDS = new Set([
+  'shelf-daily-moisturizer',
+  'shelf-cleansing-oil',
+  'shelf-niacinamide-serum',
+  'shelf-sunscreen-spf50',
+  'shelf-gel-cleanser',
+  'shelf-eye-cream',
+]);
 export const FREE_SCAN_LIMIT = 3;
 export const FREE_SEARCH_LIMIT = 5;
 
@@ -57,6 +64,7 @@ export interface SaveShelfInput {
   meta: string;
   rawIngredients: string;
   scannedAtLabel?: string;
+  scannedAt?: number;
   photoUri?: string;
   officialImageUrl?: string;
   matchSource?: ScanMatchSource;
@@ -107,7 +115,7 @@ const DEFAULT_PERSISTED: PersistedState = {
   profile: DEFAULT_SKIN_PROFILE,
   isPro: false,
   proPlan: 'yearly',
-  shelf: INITIAL_SHELF_PRODUCTS,
+  shelf: [],
   dynamicIngredients: {},
   freeScansUsed: 0,
   unlockedSearchIds: [],
@@ -138,6 +146,7 @@ const AppContext = createContext<AppContextValue>({
     category: item.category,
     meta: item.meta,
     scannedAtLabel: item.scannedAtLabel ?? 'Just now',
+    scannedAt: item.scannedAt ?? Date.now(),
     rawIngredients: item.rawIngredients,
     photoUri: item.photoUri,
     officialImageUrl: item.officialImageUrl,
@@ -162,7 +171,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         const raw = await AsyncStorage.getItem(STORAGE_KEY);
         if (raw && active) {
           const parsed = JSON.parse(raw) as Partial<PersistedState>;
-          setState({
+          const rawShelf = Array.isArray(parsed.shelf) ? parsed.shelf : [];
+          const cleanedShelf = rawShelf.filter(
+            (item) => item && !LEGACY_SEEDED_SHELF_IDS.has(item.id)
+          );
+          const hydratedState: PersistedState = {
             hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),
             profile:
               parsed.profile &&
@@ -177,9 +190,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
               parsed.proPlan === 'yearly'
                 ? parsed.proPlan
                 : 'yearly',
-            shelf: Array.isArray(parsed.shelf)
-              ? parsed.shelf
-              : INITIAL_SHELF_PRODUCTS,
+            shelf: cleanedShelf,
             dynamicIngredients:
               parsed.dynamicIngredients &&
               typeof parsed.dynamicIngredients === 'object'
@@ -197,7 +208,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
                     typeof item === 'string' && item.length > 0
                 )
               : [],
-          });
+          };
+          setState(hydratedState);
+          if (cleanedShelf.length !== rawShelf.length) {
+            AsyncStorage.setItem(
+              STORAGE_KEY,
+              JSON.stringify(hydratedState)
+            ).catch(() => undefined);
+          }
         }
       } catch {
         // Storage unavailable or corrupted — fall back cleanly to defaults.
@@ -375,14 +393,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const saveToShelf = useCallback(
     (input: SaveShelfInput): ShelfProduct => {
+      const now = Date.now();
       const normalizedName = input.name.trim().toLowerCase();
+      const normalizedBrand = (input.brand?.trim() || '').toLowerCase();
+      const normalizedIngredients = input.rawIngredients
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, ' ');
       let savedRecord: ShelfProduct = {
-        id: input.id ?? `shelf-${Date.now()}`,
+        id: input.id ?? `shelf-${now}`,
         name: input.name.trim() || 'Scanned Product',
         brand: input.brand?.trim() || undefined,
         category: input.category.trim() || 'Skincare',
         meta: input.meta.trim() || 'Scanned label',
         scannedAtLabel: input.scannedAtLabel ?? 'Just now',
+        scannedAt: input.scannedAt ?? now,
         rawIngredients: input.rawIngredients,
         photoUri: input.photoUri,
         officialImageUrl: input.officialImageUrl,
@@ -393,7 +418,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         const existingIndex = prev.shelf.findIndex(
           (entry) =>
             (input.id && entry.id === input.id) ||
-            entry.name.trim().toLowerCase() === normalizedName
+            (entry.name.trim().toLowerCase() === normalizedName &&
+              (entry.brand?.trim() || '').toLowerCase() === normalizedBrand &&
+              entry.rawIngredients.trim().toLowerCase().replace(/\s+/g, ' ') ===
+                normalizedIngredients)
         );
 
         if (existingIndex >= 0) {
@@ -406,6 +434,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             meta: input.meta.trim() || existing.meta,
             rawIngredients: input.rawIngredients,
             scannedAtLabel: input.scannedAtLabel ?? 'Just now',
+            scannedAt: input.scannedAt ?? now,
             photoUri: input.photoUri ?? existing.photoUri,
             officialImageUrl: input.officialImageUrl ?? existing.officialImageUrl,
             matchSource: input.matchSource ?? existing.matchSource,

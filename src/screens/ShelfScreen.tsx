@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   KeyboardAvoidingView,
@@ -67,6 +67,12 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
     closeEditModal();
   };
 
+  useEffect(() => {
+    if (shelf.length === 0 && filter !== 'all') {
+      setFilter('all');
+    }
+  }, [shelf.length, filter]);
+
   const evaluatedItems = useMemo(() => {
     return shelf.map((item) => {
       const analysis = analyzeIngredients({
@@ -81,17 +87,28 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
   }, [shelf, profile, dynamicIngredients]);
 
   const safeCount = useMemo(
-    () => evaluatedItems.filter((x) => x.analysis.score >= 50).length,
+    () => evaluatedItems.filter((x) => x.analysis.score >= 75).length,
     [evaluatedItems]
   );
-  const swapCount = evaluatedItems.length - safeCount;
+  const cautionCount = useMemo(
+    () =>
+      evaluatedItems.filter(
+        (x) => x.analysis.score >= 50 && x.analysis.score < 75
+      ).length,
+    [evaluatedItems]
+  );
+  const swapCount = useMemo(
+    () => evaluatedItems.filter((x) => x.analysis.score < 50).length,
+    [evaluatedItems]
+  );
+  const attentionCount = cautionCount + swapCount;
 
   const filteredItems = useMemo(() => {
     if (filter === 'safe') {
-      return evaluatedItems.filter((x) => x.analysis.score >= 50);
+      return evaluatedItems.filter((x) => x.analysis.score >= 75);
     }
     if (filter === 'attention') {
-      return evaluatedItems.filter((x) => x.analysis.score < 50);
+      return evaluatedItems.filter((x) => x.analysis.score < 75);
     }
     return evaluatedItems;
   }, [evaluatedItems, filter]);
@@ -116,77 +133,93 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
           </View>
         </View>
 
-        {/* Summary Banner */}
-        <View style={styles.summaryBanner}>
-          <Text style={styles.summaryText}>
-            {t('shelf.summarySafe', {
-              safe: safeCount,
-              total: evaluatedItems.length,
-            })}{' '}
-            •{' '}
-            <Text style={styles.summaryWarn}>
-              {t('shelf.summarySwap', { swap: swapCount })}
-            </Text>
-          </Text>
-          <View style={styles.progressTrack}>
-            {safeCount > 0 && (
-              <View
-                style={[
-                  styles.progressSegment,
-                  { flex: safeCount, backgroundColor: COLORS.emeraldGlow },
-                ]}
-              />
-            )}
-            {swapCount > 0 && (
-              <View
-                style={[
-                  styles.progressSegment,
-                  { flex: swapCount, backgroundColor: COLORS.coral },
-                ]}
-              />
-            )}
-          </View>
-        </View>
+        {evaluatedItems.length > 0 && (
+          <>
+            {/* Summary Banner */}
+            <View style={styles.summaryBanner}>
+              <Text style={styles.summaryText}>
+                {t('shelf.summarySafe', {
+                  safe: safeCount,
+                  total: evaluatedItems.length,
+                })}
+                {swapCount > 0 ? (
+                  <>
+                    {' '}•{' '}
+                    <Text style={styles.summaryWarn}>
+                      {t('shelf.summarySwap', { swap: swapCount })}
+                    </Text>
+                  </>
+                ) : null}
+              </Text>
+              <View style={styles.progressTrack}>
+                {safeCount > 0 && (
+                  <View
+                    style={[
+                      styles.progressSegment,
+                      { flex: safeCount, backgroundColor: COLORS.emeraldGlow },
+                    ]}
+                  />
+                )}
+                {cautionCount > 0 && (
+                  <View
+                    style={[
+                      styles.progressSegment,
+                      { flex: cautionCount, backgroundColor: COLORS.amber },
+                    ]}
+                  />
+                )}
+                {swapCount > 0 && (
+                  <View
+                    style={[
+                      styles.progressSegment,
+                      { flex: swapCount, backgroundColor: COLORS.coral },
+                    ]}
+                  />
+                )}
+              </View>
+            </View>
 
-        {/* Filter Segmented Bar */}
-        <View style={styles.filterTrack}>
-          {(
-            [
-              {
-                key: 'all',
-                label: t('shelf.filterAll', { count: evaluatedItems.length }),
-              },
-              {
-                key: 'attention',
-                label: t('shelf.filterAttention', { count: swapCount }),
-              },
-              {
-                key: 'safe',
-                label: t('shelf.filterSafe', { count: safeCount }),
-              },
-            ] as { key: ShelfFilter; label: string }[]
-          ).map((tab) => {
-            const active = filter === tab.key;
-            return (
-              <TouchableOpacity
-                key={tab.key}
-                activeOpacity={0.84}
-                onPress={() => setFilter(tab.key)}
-                style={[styles.filterBtn, active && styles.filterBtnActive]}
-              >
-                <Text
-                  style={[
-                    styles.filterLabel,
-                    active && styles.filterLabelActive,
-                  ]}
-                  numberOfLines={2}
-                >
-                  {tab.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+            {/* Filter Segmented Bar */}
+            <View style={styles.filterTrack}>
+              {(
+                [
+                  {
+                    key: 'all',
+                    label: t('shelf.filterAll', { count: evaluatedItems.length }),
+                  },
+                  {
+                    key: 'attention',
+                    label: t('shelf.filterAttention', { count: attentionCount }),
+                  },
+                  {
+                    key: 'safe',
+                    label: t('shelf.filterSafe', { count: safeCount }),
+                  },
+                ] as { key: ShelfFilter; label: string }[]
+              ).map((tab) => {
+                const active = filter === tab.key;
+                return (
+                  <TouchableOpacity
+                    key={tab.key}
+                    activeOpacity={0.84}
+                    onPress={() => setFilter(tab.key)}
+                    style={[styles.filterBtn, active && styles.filterBtnActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.filterLabel,
+                        active && styles.filterLabelActive,
+                      ]}
+                      numberOfLines={2}
+                    >
+                      {tab.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </>
+        )}
 
         {/* Product List */}
         {filteredItems.length > 0 ? (
@@ -300,7 +333,11 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                         </Text>
                       </View>
                       <Text style={styles.timeText}>
-                        {localizeScannedAt(t, item.scannedAtLabel)}
+                        {localizeScannedAt(
+                          t,
+                          item.scannedAtLabel,
+                          item.scannedAt
+                        )}
                       </Text>
                     </View>
                   </View>
@@ -311,7 +348,9 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                         styles.statusPill,
                         needsSwap
                           ? styles.statusPillDanger
-                          : styles.statusPillSafe,
+                          : isCaution
+                            ? styles.statusPillCaution
+                            : styles.statusPillSafe,
                       ]}
                     >
                       <Text
@@ -319,12 +358,16 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                           styles.statusPillText,
                           needsSwap
                             ? styles.statusTextDanger
-                            : styles.statusTextSafe,
+                            : isCaution
+                              ? styles.statusTextCaution
+                              : styles.statusTextSafe,
                         ]}
                       >
                         {needsSwap
                           ? t('shelf.statusSwap')
-                          : t('shelf.statusSafe')}
+                          : isCaution
+                            ? t('result.verdictWarning')
+                            : t('shelf.statusSafe')}
                       </Text>
                     </View>
                     <View style={styles.cardActionsRow}>
@@ -363,7 +406,11 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
               size={28}
               color={COLORS.textMuted}
             />
-            <Text style={styles.emptyTitle}>{t('shelf.emptyTitle')}</Text>
+            <Text style={styles.emptyTitle}>
+              {evaluatedItems.length === 0
+                ? t('shelf.emptyShelfTitle')
+                : t('shelf.emptyTitle')}
+            </Text>
             <Text style={styles.emptyBody}>{t('shelf.emptyBody')}</Text>
             <TouchableOpacity
               style={styles.emptyBtn}
@@ -665,6 +712,9 @@ const styles = StyleSheet.create({
   statusPillDanger: {
     backgroundColor: COLORS.coralSoft,
   },
+  statusPillCaution: {
+    backgroundColor: COLORS.amberSoft,
+  },
   statusPillSafe: {
     backgroundColor: COLORS.safeSoft,
   },
@@ -674,6 +724,9 @@ const styles = StyleSheet.create({
   },
   statusTextDanger: {
     color: COLORS.coralText,
+  },
+  statusTextCaution: {
+    color: COLORS.amberText,
   },
   statusTextSafe: {
     color: COLORS.emeraldText,

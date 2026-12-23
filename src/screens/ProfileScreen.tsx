@@ -71,9 +71,7 @@ export const ProfileScreen: React.FC<Props> = ({ navigation }) => {
         : t('paywall.weekly.title');
 
   const proSubtitle = isPro
-    ? proPlan === 'yearly'
-      ? t('profile.proActiveYearly')
-      : t('profile.proActivePlan', { plan: localizedPlan })
+    ? t('profile.proActivePlan', { plan: localizedPlan })
     : t('profile.proFree', {
         scans: freeScansRemaining,
         scanLimit: FREE_SCAN_LIMIT,

@@ -250,9 +250,12 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
     if (aiError && aiError.queryKey !== trimmed) {
       setAiError(null);
     }
+    if (trimmed !== lastAutoQueriedRef.current) {
+      requestSeqRef.current += 1;
+      setIsSearchingAi(false);
+    }
     if (trimmed.length < 3) {
       lastAutoQueriedRef.current = '';
-      setIsSearchingAi(false);
     }
   }, [trimmed, aiResolvedForQuery, aiNotFound, aiError]);
 

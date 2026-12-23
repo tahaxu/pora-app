@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Image,
   ScrollView,
@@ -18,6 +18,7 @@ import { useApp } from '../context/AppContext';
 import {
   categoryLabel,
   concernLabel,
+  localizeScannedAt,
   skinTypeLabel,
   useI18n,
 } from '../i18n';
@@ -49,21 +50,24 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
     dynamicIngredients,
     saveToShelf,
     removeFromShelf,
-    findShelfItem,
   } = useApp();
   const { t } = useI18n();
 
   const [selectedIngredient, setSelectedIngredient] =
     useState<AnalyzedIngredient | null>(null);
   const [profileModalVisible, setProfileModalVisible] = useState(false);
+  const [currentShelfId, setCurrentShelfId] = useState<string | undefined>(
+    shelfItemId
+  );
+
+  useEffect(() => {
+    setCurrentShelfId(shelfItemId);
+  }, [shelfItemId]);
 
   const savedEntry = useMemo(() => {
-    if (shelfItemId) {
-      const byId = shelf.find((item) => item.id === shelfItemId);
-      if (byId) return byId;
-    }
-    return findShelfItem(productName);
-  }, [shelf, shelfItemId, productName, findShelfItem]);
+    if (!currentShelfId) return undefined;
+    return shelf.find((item) => item.id === currentShelfId);
+  }, [shelf, currentShelfId]);
 
   const mergedExtraRecords = useMemo(() => {
     if (!initialRecords || initialRecords.length === 0) {
@@ -81,16 +85,18 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
     return merged;
   }, [dynamicIngredients, initialRecords]);
 
+  const displayName = savedEntry?.name || productName;
+
   const result = useMemo(
     () =>
       analyzeIngredients({
-        productName,
+        productName: displayName,
         productMeta,
         rawText: rawIngredients,
         profile,
         extraRecords: mergedExtraRecords,
       }),
-    [productName, productMeta, rawIngredients, profile, mergedExtraRecords]
+    [displayName, productMeta, rawIngredients, profile, mergedExtraRecords]
   );
 
   // Localize clinical explanations for watch-out cards in the active language.
@@ -111,8 +117,9 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
   const handleToggleShelf = () => {
     if (savedEntry) {
       removeFromShelf(savedEntry.id);
+      setCurrentShelfId(undefined);
     } else {
-      saveToShelf({
+      const created = saveToShelf({
         name: result.productName,
         brand: displayBrand,
         category: category || 'Skincare',
@@ -122,6 +129,7 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
         officialImageUrl: displayOfficialImg,
         matchSource: displayMatchSource,
       });
+      setCurrentShelfId(created.id);
     }
   };
 
@@ -197,12 +205,23 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
               : result.productName}
           </Text>
           <Text style={styles.topSubtitle} numberOfLines={1}>
-            {t('result.scannedJustNow', {
-              count:
+            {(() => {
+              const countText =
                 result.totalCount === 1
                   ? t('result.ingredientOne', { count: result.totalCount })
-                  : t('result.ingredientMany', { count: result.totalCount }),
-            })}
+                  : t('result.ingredientMany', { count: result.totalCount });
+              if (
+                savedEntry?.scannedAt &&
+                Date.now() - savedEntry.scannedAt >= 24 * 60 * 60 * 1000
+              ) {
+                return `${countText} • ${localizeScannedAt(
+                  t,
+                  savedEntry.scannedAtLabel,
+                  savedEntry.scannedAt
+                )}`;
+              }
+              return t('result.scannedJustNow', { count: countText });
+            })()}
           </Text>
         </View>
 

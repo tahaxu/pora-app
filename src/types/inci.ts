@@ -85,6 +85,7 @@ export interface ShelfProduct {
   category: string;
   meta: string;
   scannedAtLabel: string;
+  scannedAt?: number;
   rawIngredients: string;
   photoUri?: string;
   officialImageUrl?: string;

@@ -150,8 +150,22 @@ export function categoryLabel(t: TranslateFn, category: string): string {
   return key in en ? t(key) : category;
 }
 
-/** Localizes stored English relative timestamps like "3 days ago" or "Yesterday". */
-export function localizeScannedAt(t: TranslateFn, label: string): string {
+/** Localizes stored English relative timestamps like "3 days ago" or computes dynamically from scannedAt. */
+export function localizeScannedAt(
+  t: TranslateFn,
+  label: string,
+  scannedAt?: number
+): string {
+  if (typeof scannedAt === 'number' && Number.isFinite(scannedAt) && scannedAt > 0) {
+    const diffMs = Math.max(0, Date.now() - scannedAt);
+    const diffDays = Math.floor(diffMs / (24 * 60 * 60 * 1000));
+    if (diffDays === 0) return t('common.justNow');
+    if (diffDays === 1) return t('common.yesterday');
+    if (diffDays < 7) return t('common.daysAgo', { count: diffDays });
+    const weeks = Math.floor(diffDays / 7);
+    if (weeks === 1) return t('common.weekAgo');
+    return t('common.weeksAgo', { count: weeks });
+  }
   const trimmed = label.trim();
   const lower = trimmed.toLowerCase();
   if (lower === 'just now') return t('common.justNow');
