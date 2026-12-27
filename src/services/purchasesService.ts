@@ -77,10 +77,7 @@ export function inferPlanFromCustomerInfo(
 }
 
 export function isAnnualPackage(pkg: PurchasesPackage): boolean {
-  return (
-    pkg.identifier === ANNUAL_PACKAGE_ID ||
-    pkg.packageType === PACKAGE_TYPE.ANNUAL
-  );
+  return packageToProPlan(pkg) === 'yearly';
 }
 
 export function packageToProPlan(pkg: PurchasesPackage): ProPlan {
@@ -102,6 +99,11 @@ export function packageToProPlan(pkg: PurchasesPackage): ProPlan {
   ) {
     return 'weekly';
   }
+  const period = (pkg.product.subscriptionPeriod ?? '').toUpperCase();
+  if (period === 'P1W' || period === 'P7D') return 'weekly';
+  if (period === 'P1M') return 'monthly';
+  if (period === 'P1Y' || period === 'P12M') return 'yearly';
+
   const combined = `${pkg.identifier} ${pkg.product.identifier}`.toLowerCase();
   if (combined.includes('week')) return 'weekly';
   if (combined.includes('month')) return 'monthly';
@@ -132,7 +134,8 @@ export async function getCurrentOfferingPackages(): Promise<{
   }
   try {
     const offerings = await Purchases.getOfferings();
-    const current = offerings.current;
+    const current =
+      offerings.current ?? Object.values(offerings.all ?? {})[0] ?? null;
     const rawPackages = current?.availablePackages ?? [];
     const sorted = [...rawPackages].sort(
       (a, b) =>

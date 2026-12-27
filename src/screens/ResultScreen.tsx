@@ -309,266 +309,312 @@ export const ResultScreen: React.FC<Props> = ({ navigation, route }) => {
           </View>
         )}
 
-        {/* Hero Dark Score Card */}
-        <View style={styles.heroCard}>
-          <View style={styles.heroTopRow}>
-            <ScoreRing score={result.score} tone={result.verdictTone} />
-
-            <View style={styles.heroRight}>
-              <View
-                style={[
-                  styles.verdictPill,
-                  {
-                    backgroundColor: verdictBadgeColors.bg,
-                    borderColor: verdictBadgeColors.border,
+        {result.totalCount === 0 ? (
+          <View style={styles.noIngCard}>
+            <View style={styles.noIngIconWrap}>
+              <Ionicons
+                name="flask-outline"
+                size={28}
+                color={COLORS.emeraldText}
+              />
+            </View>
+            <Text style={styles.noIngTitle}>
+              {t('result.noIngredientsTitle')}
+            </Text>
+            <Text style={styles.noIngBody}>
+              {t('result.noIngredientsBody')}
+            </Text>
+            {savedEntry?.notes ? (
+              <View style={styles.noIngNotesBox}>
+                <Text style={styles.noIngNotesText}>{savedEntry.notes}</Text>
+              </View>
+            ) : null}
+            <TouchableOpacity
+              activeOpacity={0.88}
+              onPress={() =>
+                navigation.navigate('MainTabs', {
+                  screen: 'Scan',
+                  params: {
+                    resetAt: Date.now(),
+                    prefillBrand: displayBrand,
+                    prefillName: displayName,
+                    prefillCategory: category || savedEntry?.category,
+                    prefillShelfId: savedEntry?.id,
                   },
-                ]}
-              >
-                <Ionicons
-                  name={verdictBadgeColors.icon}
-                  size={14}
-                  color={verdictBadgeColors.text}
-                />
-                <Text
-                  style={[
-                    styles.verdictPillText,
-                    { color: verdictBadgeColors.text },
-                  ]}
-                >
-                  {verdictLabelText}
-                </Text>
+                })
+              }
+              style={styles.noIngCtaBtn}
+            >
+              <Ionicons name="scan-outline" size={18} color={COLORS.textOnDark} />
+              <Text style={styles.scanAgainText}>
+                {t('result.noIngredientsCta')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <>
+            {/* Hero Dark Score Card */}
+            <View style={styles.heroCard}>
+              <View style={styles.heroTopRow}>
+                <ScoreRing score={result.score} tone={result.verdictTone} />
+
+                <View style={styles.heroRight}>
+                  <View
+                    style={[
+                      styles.verdictPill,
+                      {
+                        backgroundColor: verdictBadgeColors.bg,
+                        borderColor: verdictBadgeColors.border,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={verdictBadgeColors.icon}
+                      size={14}
+                      color={verdictBadgeColors.text}
+                    />
+                    <Text
+                      style={[
+                        styles.verdictPillText,
+                        { color: verdictBadgeColors.text },
+                      ]}
+                    >
+                      {verdictLabelText}
+                    </Text>
+                  </View>
+
+                  <Text style={styles.heroDesc}>
+                    {t('result.tailoredFor', {
+                      skinType: skinTypeLabel(t, profile.skinType),
+                    })}
+                  </Text>
+
+                  <TouchableOpacity
+                    activeOpacity={0.82}
+                    onPress={() => setProfileModalVisible(true)}
+                    style={styles.profileChipsWrap}
+                  >
+                    {profileChipLabels.map((label) => (
+                      <View key={label} style={styles.profileChip}>
+                        <Text style={styles.profileChipText}>{label}</Text>
+                      </View>
+                    ))}
+                    <View style={styles.editChip}>
+                      <Ionicons
+                        name="pencil"
+                        size={10}
+                        color={COLORS.emeraldGlow}
+                      />
+                      <Text style={styles.editChipText}>{t('common.edit')}</Text>
+                    </View>
+                  </TouchableOpacity>
+                </View>
               </View>
 
-              <Text style={styles.heroDesc}>
-                {t('result.tailoredFor', {
-                  skinType: skinTypeLabel(t, profile.skinType),
-                })}
-              </Text>
+              <View style={styles.heroDivider} />
 
-              <TouchableOpacity
-                activeOpacity={0.82}
-                onPress={() => setProfileModalVisible(true)}
-                style={styles.profileChipsWrap}
-              >
-                {profileChipLabels.map((label) => (
-                  <View key={label} style={styles.profileChip}>
-                    <Text style={styles.profileChipText}>{label}</Text>
-                  </View>
-                ))}
-                <View style={styles.editChip}>
-                  <Ionicons
-                    name="pencil"
-                    size={10}
-                    color={COLORS.emeraldGlow}
+              {/* Multi-segment breakdown bar (NO Unlisted segment) */}
+              <View style={styles.segmentTrack}>
+                {result.poreCloggerCount > 0 && (
+                  <View
+                    style={[
+                      styles.segment,
+                      {
+                        flex: result.poreCloggerCount,
+                        backgroundColor: COLORS.coral,
+                      },
+                    ]}
                   />
-                  <Text style={styles.editChipText}>{t('common.edit')}</Text>
-                </View>
-              </TouchableOpacity>
+                )}
+                {warningSegmentCount > 0 && (
+                  <View
+                    style={[
+                      styles.segment,
+                      {
+                        flex: warningSegmentCount,
+                        backgroundColor: COLORS.amber,
+                      },
+                    ]}
+                  />
+                )}
+                {result.safeCount > 0 && (
+                  <View
+                    style={[
+                      styles.segment,
+                      {
+                        flex: result.safeCount,
+                        backgroundColor: COLORS.emeraldGlow,
+                      },
+                    ]}
+                  />
+                )}
+              </View>
+
+              {/* Breakdown legend (NO Unlisted item) */}
+              <View style={styles.legendRow}>
+                <Text style={[styles.legendItem, { color: '#F79A84' }]}>
+                  •{' '}
+                  {result.poreCloggerCount === 1
+                    ? t('result.poreCloggerOne', { count: result.poreCloggerCount })
+                    : t('result.poreCloggerMany', {
+                        count: result.poreCloggerCount,
+                      })}
+                </Text>
+                <Text style={[styles.legendItem, { color: '#F5C47B' }]}>
+                  •{' '}
+                  {result.fungalTriggerCount === 1
+                    ? t('result.fungalTriggerOne', {
+                        count: result.fungalTriggerCount,
+                      })
+                    : t('result.fungalTriggerMany', {
+                        count: result.fungalTriggerCount,
+                      })}
+                </Text>
+                {result.irritantCount > 0 && (
+                  <Text style={[styles.legendItem, { color: '#F7B48A' }]}>
+                    •{' '}
+                    {result.irritantCount === 1
+                      ? t('result.irritantOne', { count: result.irritantCount })
+                      : t('result.irritantMany', { count: result.irritantCount })}
+                  </Text>
+                )}
+                <Text style={[styles.legendItem, { color: '#7EE2BC' }]}>
+                  • {t('result.safeCount', { count: result.safeCount })}
+                </Text>
+              </View>
             </View>
-          </View>
 
-          <View style={styles.heroDivider} />
-
-          {/* Multi-segment breakdown bar (NO Unlisted segment) */}
-          <View style={styles.segmentTrack}>
-            {result.poreCloggerCount > 0 && (
-              <View
-                style={[
-                  styles.segment,
-                  {
-                    flex: result.poreCloggerCount,
-                    backgroundColor: COLORS.coral,
-                  },
-                ]}
-              />
-            )}
-            {warningSegmentCount > 0 && (
-              <View
-                style={[
-                  styles.segment,
-                  {
-                    flex: warningSegmentCount,
-                    backgroundColor: COLORS.amber,
-                  },
-                ]}
-              />
-            )}
-            {result.safeCount > 0 && (
-              <View
-                style={[
-                  styles.segment,
-                  {
-                    flex: result.safeCount,
-                    backgroundColor: COLORS.emeraldGlow,
-                  },
-                ]}
-              />
-            )}
-          </View>
-
-          {/* Breakdown legend (NO Unlisted item) */}
-          <View style={styles.legendRow}>
-            <Text style={[styles.legendItem, { color: '#F79A84' }]}>
-              •{' '}
-              {result.poreCloggerCount === 1
-                ? t('result.poreCloggerOne', { count: result.poreCloggerCount })
-                : t('result.poreCloggerMany', {
-                    count: result.poreCloggerCount,
-                  })}
-            </Text>
-            <Text style={[styles.legendItem, { color: '#F5C47B' }]}>
-              •{' '}
-              {result.fungalTriggerCount === 1
-                ? t('result.fungalTriggerOne', {
-                    count: result.fungalTriggerCount,
-                  })
-                : t('result.fungalTriggerMany', {
-                    count: result.fungalTriggerCount,
-                  })}
-            </Text>
-            {result.irritantCount > 0 && (
-              <Text style={[styles.legendItem, { color: '#F7B48A' }]}>
-                •{' '}
-                {result.irritantCount === 1
-                  ? t('result.irritantOne', { count: result.irritantCount })
-                  : t('result.irritantMany', { count: result.irritantCount })}
+            {/* Watch Out Section */}
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>
+                {t('result.watchOutTitle', { count: result.watchOut.length })}
               </Text>
-            )}
-            <Text style={[styles.legendItem, { color: '#7EE2BC' }]}>
-              • {t('result.safeCount', { count: result.safeCount })}
-            </Text>
-          </View>
-        </View>
+              {result.watchOut.length > 0 && (
+                <Text style={styles.tapHint}>{t('result.tapInspect')}</Text>
+              )}
+            </View>
 
-        {/* Watch Out Section */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionTitle}>
-            {t('result.watchOutTitle', { count: result.watchOut.length })}
-          </Text>
-          {result.watchOut.length > 0 && (
-            <Text style={styles.tapHint}>{t('result.tapInspect')}</Text>
-          )}
-        </View>
-
-        {result.watchOut.length > 0 ? (
-          <View style={styles.watchOutList}>
-            {result.watchOut.map((item, idx) => {
-              const isPoreOrIrritant =
-                item.status === 'pore_clogger' || item.status === 'irritant';
-              const localizedReason =
-                localizedWatchOutRecords[idx]?.whyItAffectsYou || item.reason;
-              return (
-                <TouchableOpacity
-                  key={`${item.rawName}-${idx}`}
-                  activeOpacity={0.82}
-                  onPress={() => setSelectedIngredient(item)}
-                  style={[
-                    styles.watchOutCard,
-                    {
-                      borderColor: isPoreOrIrritant
-                        ? COLORS.coralBorder
-                        : COLORS.amberBorder,
-                    },
-                  ]}
-                >
-                  <View style={styles.watchOutTopRow}>
-                    <Text style={styles.watchOutName} numberOfLines={1}>
-                      {item.displayName}
-                    </Text>
-                    <View
+            {result.watchOut.length > 0 ? (
+              <View style={styles.watchOutList}>
+                {result.watchOut.map((item, idx) => {
+                  const isPoreOrIrritant =
+                    item.status === 'pore_clogger' || item.status === 'irritant';
+                  const localizedReason =
+                    localizedWatchOutRecords[idx]?.whyItAffectsYou || item.reason;
+                  return (
+                    <TouchableOpacity
+                      key={`${item.rawName}-${idx}`}
+                      activeOpacity={0.82}
+                      onPress={() => setSelectedIngredient(item)}
                       style={[
-                        styles.watchBadge,
+                        styles.watchOutCard,
                         {
-                          backgroundColor: isPoreOrIrritant
-                            ? COLORS.coralSoft
-                            : COLORS.amberSoft,
+                          borderColor: isPoreOrIrritant
+                            ? COLORS.coralBorder
+                            : COLORS.amberBorder,
                         },
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.watchBadgeText,
-                          {
-                            color: isPoreOrIrritant
-                              ? COLORS.coralText
-                              : COLORS.amberText,
-                          },
-                        ]}
-                      >
-                        {getBadgeLabel(item)}
+                      <View style={styles.watchOutTopRow}>
+                        <Text style={styles.watchOutName} numberOfLines={1}>
+                          {item.displayName}
+                        </Text>
+                        <View
+                          style={[
+                            styles.watchBadge,
+                            {
+                              backgroundColor: isPoreOrIrritant
+                                ? COLORS.coralSoft
+                                : COLORS.amberSoft,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.watchBadgeText,
+                              {
+                                color: isPoreOrIrritant
+                                  ? COLORS.coralText
+                                  : COLORS.amberText,
+                              },
+                            ]}
+                          >
+                            {getBadgeLabel(item)}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={styles.watchOutReason}>
+                        <Text style={styles.watchOutReasonLabel}>
+                          {t('result.whyAffectsYou')}
+                        </Text>
+                        {localizedReason}
                       </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.watchOutReason}>
-                    <Text style={styles.watchOutReasonLabel}>
-                      {t('result.whyAffectsYou')}
-                    </Text>
-                    {localizedReason}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : (
+              <View style={styles.allClearCard}>
+                <Ionicons
+                  name="checkmark-circle-outline"
+                  size={22}
+                  color={COLORS.emerald}
+                />
+                <View style={styles.allClearTextWrap}>
+                  <Text style={styles.allClearTitle}>
+                    {t('result.allClearTitle')}
                   </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        ) : (
-          <View style={styles.allClearCard}>
-            <Ionicons
-              name="checkmark-circle-outline"
-              size={22}
-              color={COLORS.emerald}
-            />
-            <View style={styles.allClearTextWrap}>
-              <Text style={styles.allClearTitle}>
-                {t('result.allClearTitle')}
+                  <Text style={styles.allClearBody}>
+                    {t('result.allClearBody')}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {/* Safe Section */}
+            <View style={[styles.sectionHeaderRow, styles.sectionGap]}>
+              <Text style={styles.sectionTitle}>
+                {t('result.safeTitle', { count: result.safe.length })}
               </Text>
-              <Text style={styles.allClearBody}>
-                {t('result.allClearBody')}
-              </Text>
+              {result.safe.length > 0 && (
+                <Text style={styles.tapHintMuted}>{t('result.tapChip')}</Text>
+              )}
             </View>
-          </View>
+
+            {result.safe.length > 0 ? (
+              <View style={styles.chipsWrap}>
+                {result.safe.map((item, idx) => (
+                  <TouchableOpacity
+                    key={`${item.rawName}-${idx}`}
+                    activeOpacity={0.8}
+                    onPress={() => setSelectedIngredient(item)}
+                    style={styles.safeChip}
+                  >
+                    <View style={styles.safeDot} />
+                    <Text style={styles.safeChipText}>{item.displayName}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : (
+              <Text style={styles.emptySectionText}>{t('result.emptySafe')}</Text>
+            )}
+
+            {/* Bottom Actions */}
+            <TouchableOpacity
+              activeOpacity={0.88}
+              onPress={() =>
+                navigation.navigate('MainTabs', {
+                  screen: 'Scan',
+                  params: { resetAt: Date.now() },
+                })
+              }
+              style={styles.scanAgainBtn}
+            >
+              <Ionicons name="scan-outline" size={18} color={COLORS.textOnDark} />
+              <Text style={styles.scanAgainText}>{t('result.scanAnother')}</Text>
+            </TouchableOpacity>
+          </>
         )}
-
-        {/* Safe Section */}
-        <View style={[styles.sectionHeaderRow, styles.sectionGap]}>
-          <Text style={styles.sectionTitle}>
-            {t('result.safeTitle', { count: result.safe.length })}
-          </Text>
-          {result.safe.length > 0 && (
-            <Text style={styles.tapHintMuted}>{t('result.tapChip')}</Text>
-          )}
-        </View>
-
-        {result.safe.length > 0 ? (
-          <View style={styles.chipsWrap}>
-            {result.safe.map((item, idx) => (
-              <TouchableOpacity
-                key={`${item.rawName}-${idx}`}
-                activeOpacity={0.8}
-                onPress={() => setSelectedIngredient(item)}
-                style={styles.safeChip}
-              >
-                <View style={styles.safeDot} />
-                <Text style={styles.safeChipText}>{item.displayName}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        ) : (
-          <Text style={styles.emptySectionText}>{t('result.emptySafe')}</Text>
-        )}
-
-        {/* Bottom Actions */}
-        <TouchableOpacity
-          activeOpacity={0.88}
-          onPress={() =>
-            navigation.navigate('MainTabs', {
-              screen: 'Scan',
-              params: { resetAt: Date.now() },
-            })
-          }
-          style={styles.scanAgainBtn}
-        >
-          <Ionicons name="scan-outline" size={18} color={COLORS.textOnDark} />
-          <Text style={styles.scanAgainText}>{t('result.scanAnother')}</Text>
-        </TouchableOpacity>
 
         <Text style={styles.disclaimerText}>{t('result.disclaimer')}</Text>
       </ScrollView>
@@ -960,5 +1006,60 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     textAlign: 'center',
     marginTop: SPACING.md,
+  },
+  noIngCard: {
+    backgroundColor: COLORS.cardWhite,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    padding: SPACING.xxl,
+    alignItems: 'center',
+    gap: SPACING.md,
+    ...SHADOW,
+  },
+  noIngIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: COLORS.emeraldSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  noIngTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.textPrimary,
+    textAlign: 'center',
+  },
+  noIngBody: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+  },
+  noIngNotesBox: {
+    alignSelf: 'stretch',
+    backgroundColor: COLORS.creamBg,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  noIngNotesText: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+  },
+  noIngCtaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.forestCard,
+    borderRadius: RADIUS.xl,
+    paddingVertical: 14,
+    paddingHorizontal: SPACING.xl,
+    alignSelf: 'stretch',
+    marginTop: SPACING.xs,
   },
 });

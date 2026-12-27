@@ -78,6 +78,21 @@ export type ProPlan = 'yearly' | 'monthly' | 'weekly';
 
 export type ScanMatchSource = 'user_photo_lookup' | 'manual';
 
+export const PRODUCT_CATEGORIES = [
+  'Cleanser',
+  'Toner',
+  'Serum',
+  'Moisturizer',
+  'Eye Care',
+  'Sunscreen',
+  'Exfoliant',
+  'Mask',
+  'Oil',
+  'Skincare',
+] as const;
+
+export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number];
+
 export interface ShelfProduct {
   id: string;
   name: string;
@@ -87,9 +102,27 @@ export interface ShelfProduct {
   scannedAtLabel: string;
   scannedAt?: number;
   rawIngredients: string;
+  notes?: string;
   photoUri?: string;
   officialImageUrl?: string;
   matchSource?: ScanMatchSource;
+}
+
+export interface WishlistItem {
+  id: string;
+  brand: string;
+  name: string;
+  category: string;
+  notes?: string;
+  createdAt: number;
+}
+
+export type RoutineSlot = 'morning' | 'noon' | 'evening';
+
+export interface RoutineState {
+  morning: string[];
+  noon: string[];
+  evening: string[];
 }
 
 export const SKIN_TYPE_OPTIONS: {

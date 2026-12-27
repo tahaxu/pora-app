@@ -24,7 +24,7 @@ import {
   useLocalizedIngredient,
 } from '../i18n/ingredientTranslation';
 import type { MainTabParamList, RootStackParamList } from '../navigation/types';
-import { searchIngredientWithGemini } from '../services/geminiService';
+import { searchIngredientWithProxy } from '../services/geminiService';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
 import type { IngredientRecord } from '../types/inci';
 import { normalizeIngredientKey } from '../utils/analyzer';
@@ -38,7 +38,7 @@ type Props = CompositeScreenProps<
 
 export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
   const {
-    geminiApiKey,
+    aiProxyConfigured,
     dynamicIngredients,
     mergeDynamicIngredients,
     isPro,
@@ -74,6 +74,7 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
   } | null>(null);
 
   const requestSeqRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const lastAutoQueriedRef = useRef<string>('');
 
   const trimmedRaw = query.trim();
@@ -172,6 +173,10 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
       const key = cleaned.toLowerCase();
       if (cleaned.length < 2) return;
 
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
       const seq = requestSeqRef.current + 1;
       requestSeqRef.current = seq;
       lastAutoQueriedRef.current = key;
@@ -181,22 +186,25 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
       setAiError(null);
 
       try {
-        const res = await searchIngredientWithGemini(
-          cleaned,
-          geminiApiKey,
-          languageName
-        );
-        if (requestSeqRef.current !== seq) return;
+        const res = await searchIngredientWithProxy({
+          query: cleaned,
+          languageName,
+          signal: controller.signal,
+        });
+        if (requestSeqRef.current !== seq || controller.signal.aborted) return;
 
         if (!res.ok) {
+          if (res.errorKind === 'aborted') return;
           const localizedMsg =
-            res.errorKind === 'auth'
-              ? !geminiApiKey.trim()
+            res.errorKind === 'rate_limited'
+              ? t('errors.aiRateLimited')
+              : res.errorKind === 'not_configured' || !aiProxyConfigured
                 ? t('errors.aiNotConfigured')
-                : t('errors.aiAuth')
-              : res.errorKind === 'network'
-                ? t('errors.network')
-                : t('errors.aiUnavailable');
+                : res.errorKind === 'auth'
+                  ? t('errors.aiAuth')
+                  : res.errorKind === 'network'
+                    ? t('errors.network')
+                    : t('errors.aiUnavailable');
           setAiError({ queryKey: key, message: localizedMsg });
           return;
         }
@@ -218,19 +226,22 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
         setAiResolvedForQuery({ queryKey: key, record: res.record });
         setSelectedId(res.record.id);
       } catch {
-        if (requestSeqRef.current !== seq) return;
+        if (requestSeqRef.current !== seq || controller.signal.aborted) return;
         setAiError({
           queryKey: key,
           message: t('errors.aiUnavailable'),
         });
       } finally {
         if (requestSeqRef.current === seq) {
+          if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null;
+          }
           setIsSearchingAi(false);
         }
       }
     },
     [
-      geminiApiKey,
+      aiProxyConfigured,
       language,
       languageName,
       mergeDynamicIngredients,
@@ -238,6 +249,14 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
       t,
     ]
   );
+
+  // Abort any in-flight AI search on unmount.
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    };
+  }, []);
 
   // Clear stale AI states when query changes.
   useEffect(() => {
@@ -252,6 +271,8 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
     }
     if (trimmed !== lastAutoQueriedRef.current) {
       requestSeqRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
       setIsSearchingAi(false);
     }
     if (trimmed.length < 3) {
@@ -325,6 +346,8 @@ export const SearchScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const handleClear = () => {
     requestSeqRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
     lastAutoQueriedRef.current = '';
     setQuery('');
     setSelectedId(null);

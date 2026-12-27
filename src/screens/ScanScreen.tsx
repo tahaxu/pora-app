@@ -49,7 +49,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
   const isFocused = useIsFocused();
   const {
     saveToShelf,
-    geminiApiKey,
+    aiProxyConfigured,
     dynamicIngredients,
     mergeDynamicIngredients,
     isPro,
@@ -61,6 +61,8 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView>(null);
+  const extractAbortRef = useRef<AbortController | null>(null);
+  const analyzeAbortRef = useRef<AbortController | null>(null);
 
   const [mode, setMode] = useState<InputMode>('scan');
   const [facing, setFacing] = useState<CameraType>('back');
@@ -139,19 +141,40 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
     [rawIngredients]
   );
 
+  const abortPendingRequests = () => {
+    extractAbortRef.current?.abort();
+    extractAbortRef.current = null;
+    analyzeAbortRef.current?.abort();
+    analyzeAbortRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      abortPendingRequests();
+    };
+  }, []);
+
   const resetAt = route.params?.resetAt;
+  const prefillBrand = route.params?.prefillBrand;
+  const prefillName = route.params?.prefillName;
+  const prefillCategory = route.params?.prefillCategory;
+  const prefillShelfId = route.params?.prefillShelfId;
+
   useEffect(() => {
     if (!resetAt) return;
+    abortPendingRequests();
     setCapturedPhotoUri(null);
-    setBrandName('');
-    setProductName('');
+    setBrandName(prefillBrand ?? '');
+    setProductName(prefillName ?? '');
     setRawIngredients('');
     setErrorMessage(null);
     setCameraError(null);
     setMode('scan');
     setIsScanning(false);
     setScanStage('');
-  }, [resetAt]);
+    setIsAnalyzing(false);
+    setAnalyzeStage('');
+  }, [resetAt, prefillBrand, prefillName]);
 
   const openLimitPaywall = () => {
     navigation.navigate('Paywall', { mode: 'limit', limitSource: 'scan' });
@@ -162,6 +185,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
     base64?: string | null;
     mimeType?: string | null;
   }) => {
+    extractAbortRef.current?.abort();
+    const controller = new AbortController();
+    extractAbortRef.current = controller;
+
     setCapturedPhotoUri(input.uri);
     setTorchOn(false);
     setMode('scan');
@@ -175,33 +202,45 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
         uri: input.uri,
         base64: input.base64 ?? undefined,
         mimeType: input.mimeType ?? undefined,
-        geminiApiKey,
+        signal: controller.signal,
         onStage: () => setScanStage(t('scan.promptReading')),
       });
+
+      if (controller.signal.aborted || outcome.errorCode === 'aborted') {
+        return;
+      }
 
       if (!outcome.ok) {
         setRawIngredients('');
         const msg =
-          outcome.errorCode === 'ai_not_configured'
-            ? t('errors.aiNotConfigured')
-            : outcome.errorCode === 'ai_auth'
-              ? t('errors.aiAuth')
-              : outcome.errorCode === 'network'
-                ? t('errors.network')
-                : outcome.errorCode === 'ai_unavailable'
-                  ? t('errors.aiUnavailable')
-                  : t('scan.errorNoIngredients');
+          outcome.errorCode === 'unclear_image'
+            ? t('scan.errorUnclearImage')
+            : outcome.errorCode === 'rate_limited'
+              ? t('errors.aiRateLimited')
+              : outcome.errorCode === 'ai_not_configured'
+                ? t('errors.aiNotConfigured')
+                : outcome.errorCode === 'ai_auth'
+                  ? t('errors.aiAuth')
+                  : outcome.errorCode === 'network'
+                    ? t('errors.network')
+                    : outcome.errorCode === 'ai_unavailable'
+                      ? t('errors.aiUnavailable')
+                      : t('scan.errorNoIngredients');
         setErrorMessage(msg);
         return;
       }
 
       setRawIngredients(outcome.ingredientsText);
     } catch {
+      if (controller.signal.aborted) return;
       setRawIngredients('');
       setErrorMessage(t('scan.errorProcessImage'));
     } finally {
-      setIsScanning(false);
-      setScanStage('');
+      if (extractAbortRef.current === controller) {
+        extractAbortRef.current = null;
+        setIsScanning(false);
+        setScanStage('');
+      }
     }
   };
 
@@ -284,6 +323,8 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
   };
 
   const handleRetake = () => {
+    extractAbortRef.current?.abort();
+    extractAbortRef.current = null;
     setCapturedPhotoUri(null);
     setIsScanning(false);
     setScanStage('');
@@ -293,6 +334,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
   };
 
   const handleClearPaste = () => {
+    analyzeAbortRef.current?.abort();
+    analyzeAbortRef.current = null;
+    setIsAnalyzing(false);
+    setAnalyzeStage('');
     setBrandName('');
     setProductName('');
     setRawIngredients('');
@@ -306,6 +351,10 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
     }
     if (isScanning || isAnalyzing) return;
 
+    analyzeAbortRef.current?.abort();
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
+
     setErrorMessage(null);
     setIsAnalyzing(true);
     setAnalyzeStage(t('scan.stageChecking'));
@@ -315,10 +364,14 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
       const prep = await prepareIngredientsForAnalysis({
         rawText: rawIngredients,
         existingDynamicRecords: dynamicIngredients,
-        geminiApiKey,
         languageName,
+        signal: controller.signal,
         onStage: () => setAnalyzeStage(t('scan.ctaVerifying')),
       });
+
+      if (controller.signal.aborted || prep.errorCode === 'aborted') {
+        return;
+      }
 
       if (!prep.ok) {
         const msg =
@@ -331,15 +384,17 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
               : prep.errorCode === 'invalid_tokens' ||
                   prep.errorCode === 'no_valid_after_noise'
                 ? t('scan.errorInvalidList')
-                : prep.errorCode === 'ai_not_configured'
-                  ? t('errors.aiNotConfigured')
-                  : prep.errorCode === 'ai_auth'
-                    ? t('errors.aiAuth')
-                    : prep.errorCode === 'network'
-                      ? t('errors.network')
-                      : prep.errorCode === 'ai_unavailable'
-                        ? t('errors.aiUnavailable')
-                        : t('scan.errorAnalysisFailed');
+                : prep.errorCode === 'rate_limited'
+                  ? t('errors.aiRateLimited')
+                  : prep.errorCode === 'ai_not_configured'
+                    ? t('errors.aiNotConfigured')
+                    : prep.errorCode === 'ai_auth'
+                      ? t('errors.aiAuth')
+                      : prep.errorCode === 'network'
+                        ? t('errors.network')
+                        : prep.errorCode === 'ai_unavailable'
+                          ? t('errors.aiUnavailable')
+                          : t('scan.errorAnalysisFailed');
         setErrorMessage(msg);
         return;
       }
@@ -364,6 +419,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
           trimmedBrand,
           trimmedName
         );
+        if (controller.signal.aborted) return;
         if (officialImageUrl) {
           matchSource = 'user_photo_lookup';
         }
@@ -375,10 +431,12 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
       const finalName =
         trimmedName || trimmedBrand || t('scan.defaultProductName');
       const finalBrand = trimmedBrand || undefined;
-      const finalCategory = inferCategory(`${finalBrand || ''} ${finalName}`);
+      const finalCategory =
+        prefillCategory || inferCategory(`${finalBrand || ''} ${finalName}`);
       const finalMeta = `${finalCount} ${finalCount === 1 ? 'ingredient' : 'ingredients'}`;
 
       const saved = saveToShelf({
+        id: prefillShelfId,
         name: finalName,
         brand: finalBrand,
         category: finalCategory,
@@ -391,6 +449,15 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
 
       if (!isPro) {
         incrementFreeScansUsed();
+      }
+
+      if (prefillShelfId) {
+        navigation.setParams({
+          prefillBrand: undefined,
+          prefillName: undefined,
+          prefillCategory: undefined,
+          prefillShelfId: undefined,
+        });
       }
 
       navigation.navigate('Result', {
@@ -406,10 +473,14 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
         initialRecords: prep.newRecords,
       });
     } catch {
+      if (controller.signal.aborted) return;
       setErrorMessage(t('scan.errorAnalysisFailed'));
     } finally {
-      setIsAnalyzing(false);
-      setAnalyzeStage('');
+      if (analyzeAbortRef.current === controller) {
+        analyzeAbortRef.current = null;
+        setIsAnalyzing(false);
+        setAnalyzeStage('');
+      }
     }
   };
 
@@ -937,7 +1008,7 @@ export const ScanScreen: React.FC<Props> = ({ navigation, route }) => {
 
                 <View style={styles.viewfinderFooter}>
                   <Text style={styles.viewfinderCaption}>
-                    {geminiApiKey
+                    {aiProxyConfigured
                       ? t('scan.footerActive')
                       : t('scan.footerMissingKey')}
                   </Text>

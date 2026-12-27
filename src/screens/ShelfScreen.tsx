@@ -18,12 +18,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { ConflictWarningCard } from '../components/ConflictWarningCard';
 import { useApp } from '../context/AppContext';
 import { categoryLabel, localizeScannedAt, useI18n } from '../i18n';
 import type { MainTabParamList, RootStackParamList } from '../navigation/types';
 import { COLORS, RADIUS, SERIF_FONT, SHADOW, SPACING } from '../theme/theme';
-import type { ShelfProduct } from '../types/inci';
+import { PRODUCT_CATEGORIES, type ShelfProduct } from '../types/inci';
 import { analyzeIngredients } from '../utils/analyzer';
+import { detectProductConflicts } from '../utils/conflictEngine';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Shelf'>,
@@ -33,18 +35,28 @@ type Props = CompositeScreenProps<
 type ShelfFilter = 'all' | 'attention' | 'safe';
 
 export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
-  const { shelf, profile, dynamicIngredients, updateShelfItem } = useApp();
+  const {
+    shelf,
+    wishlist,
+    profile,
+    isPro,
+    dynamicIngredients,
+    updateShelfItem,
+    removeFromShelf,
+  } = useApp();
   const { t } = useI18n();
   const [filter, setFilter] = useState<ShelfFilter>('all');
   const [editingItem, setEditingItem] = useState<ShelfProduct | null>(null);
   const [draftBrand, setDraftBrand] = useState('');
   const [draftName, setDraftName] = useState('');
+  const [draftCategory, setDraftCategory] = useState<string>('Skincare');
   const [editError, setEditError] = useState(false);
 
   const openEditModal = (item: ShelfProduct) => {
     setEditingItem(item);
     setDraftBrand(item.brand ?? '');
     setDraftName(item.name);
+    setDraftCategory(item.category || 'Skincare');
     setEditError(false);
   };
 
@@ -63,7 +75,14 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
     updateShelfItem(editingItem.id, {
       name: cleanName,
       brand: draftBrand.trim() || undefined,
+      category: draftCategory,
     });
+    closeEditModal();
+  };
+
+  const handleDeleteShelfItem = () => {
+    if (!editingItem) return;
+    removeFromShelf(editingItem.id);
     closeEditModal();
   };
 
@@ -82,33 +101,47 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
         profile,
         extraRecords: dynamicIngredients,
       });
-      return { item, analysis };
+      const hasIngredients = analysis.totalCount > 0;
+      return { item, analysis, hasIngredients };
     });
   }, [shelf, profile, dynamicIngredients]);
 
-  const safeCount = useMemo(
-    () => evaluatedItems.filter((x) => x.analysis.score >= 75).length,
+  const shelfConflicts = useMemo(
+    () => detectProductConflicts(shelf, dynamicIngredients),
+    [shelf, dynamicIngredients]
+  );
+
+  const scoredItems = useMemo(
+    () => evaluatedItems.filter((x) => x.hasIngredients),
     [evaluatedItems]
+  );
+  const safeCount = useMemo(
+    () => scoredItems.filter((x) => x.analysis.score >= 75).length,
+    [scoredItems]
   );
   const cautionCount = useMemo(
     () =>
-      evaluatedItems.filter(
+      scoredItems.filter(
         (x) => x.analysis.score >= 50 && x.analysis.score < 75
       ).length,
-    [evaluatedItems]
+    [scoredItems]
   );
   const swapCount = useMemo(
-    () => evaluatedItems.filter((x) => x.analysis.score < 50).length,
-    [evaluatedItems]
+    () => scoredItems.filter((x) => x.analysis.score < 50).length,
+    [scoredItems]
   );
   const attentionCount = cautionCount + swapCount;
 
   const filteredItems = useMemo(() => {
     if (filter === 'safe') {
-      return evaluatedItems.filter((x) => x.analysis.score >= 75);
+      return evaluatedItems.filter(
+        (x) => x.hasIngredients && x.analysis.score >= 75
+      );
     }
     if (filter === 'attention') {
-      return evaluatedItems.filter((x) => x.analysis.score < 75);
+      return evaluatedItems.filter(
+        (x) => x.hasIngredients && x.analysis.score < 75
+      );
     }
     return evaluatedItems;
   }, [evaluatedItems, filter]);
@@ -121,26 +154,57 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Header */}
+        {/* Header with prominent Wishlist button */}
         <View style={styles.headerRow}>
-          <Text style={styles.headline}>{t('shelf.headline')}</Text>
-          <View style={styles.countPill}>
-            <Text style={styles.countPillText}>
-              {evaluatedItems.length === 1
-                ? t('shelf.productOne', { count: evaluatedItems.length })
-                : t('shelf.productMany', { count: evaluatedItems.length })}
-            </Text>
+          <View style={styles.headerLeft}>
+            <Text style={styles.headline}>{t('shelf.headline')}</Text>
+            <View style={styles.countPill}>
+              <Text style={styles.countPillText}>
+                {evaluatedItems.length === 1
+                  ? t('shelf.productOne', { count: evaluatedItems.length })
+                  : t('shelf.productMany', { count: evaluatedItems.length })}
+              </Text>
+            </View>
           </View>
+
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => navigation.navigate('Wishlist')}
+            accessibilityRole="button"
+            accessibilityLabel={t('shelf.wishlistBtn')}
+            style={styles.wishlistBtn}
+          >
+            <Ionicons name="heart-outline" size={16} color={COLORS.emeraldGlow} />
+            <Text style={styles.wishlistBtnText}>{t('shelf.wishlistBtn')}</Text>
+            {wishlist.length > 0 ? (
+              <View style={styles.wishlistBadge}>
+                <Text style={styles.wishlistBadgeText}>{wishlist.length}</Text>
+              </View>
+            ) : null}
+          </TouchableOpacity>
         </View>
 
-        {evaluatedItems.length > 0 && (
+        {/* Ingredient Conflict Warning Card (PRO clear, FREE blurred) */}
+        <ConflictWarningCard
+          conflicts={shelfConflicts}
+          isPro={isPro}
+          context="shelf"
+          onUnlockPress={() =>
+            navigation.navigate('Paywall', {
+              mode: 'limit',
+              limitSource: 'conflicts',
+            })
+          }
+        />
+
+        {scoredItems.length > 0 && (
           <>
             {/* Summary Banner */}
             <View style={styles.summaryBanner}>
               <Text style={styles.summaryText}>
                 {t('shelf.summarySafe', {
                   safe: safeCount,
-                  total: evaluatedItems.length,
+                  total: scoredItems.length,
                 })}
                 {swapCount > 0 ? (
                   <>
@@ -224,31 +288,39 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
         {/* Product List */}
         {filteredItems.length > 0 ? (
           <View style={styles.list}>
-            {filteredItems.map(({ item, analysis }) => {
-              const needsSwap = analysis.score < 50;
-              const isCaution = analysis.score >= 50 && analysis.score < 75;
+            {filteredItems.map(({ item, analysis, hasIngredients }) => {
+              const needsSwap = hasIngredients && analysis.score < 50;
+              const isCaution =
+                hasIngredients && analysis.score >= 50 && analysis.score < 75;
               const thumbUri = item.officialImageUrl || item.photoUri;
 
-              const scoreBoxStyle = needsSwap
+              const scoreBoxStyle = !hasIngredients
                 ? {
-                    bg: COLORS.coralSoft,
-                    border: COLORS.coralBorder,
-                    text: COLORS.coralText,
-                    badgeBg: COLORS.coral,
+                    bg: COLORS.neutralSoft,
+                    border: COLORS.borderLight,
+                    text: COLORS.textMuted,
+                    badgeBg: COLORS.neutralDot,
                   }
-                : isCaution
+                : needsSwap
                   ? {
-                      bg: COLORS.amberSoft,
-                      border: COLORS.amberBorder,
-                      text: COLORS.amberText,
-                      badgeBg: COLORS.amber,
+                      bg: COLORS.coralSoft,
+                      border: COLORS.coralBorder,
+                      text: COLORS.coralText,
+                      badgeBg: COLORS.coral,
                     }
-                  : {
-                      bg: COLORS.safeSoft,
-                      border: COLORS.safeBorder,
-                      text: COLORS.emeraldText,
-                      badgeBg: COLORS.emerald,
-                    };
+                  : isCaution
+                    ? {
+                        bg: COLORS.amberSoft,
+                        border: COLORS.amberBorder,
+                        text: COLORS.amberText,
+                        badgeBg: COLORS.amber,
+                      }
+                    : {
+                        bg: COLORS.safeSoft,
+                        border: COLORS.safeBorder,
+                        text: COLORS.emeraldText,
+                        badgeBg: COLORS.emerald,
+                      };
 
               return (
                 <TouchableOpacity
@@ -285,18 +357,20 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                           }
                         />
                       </View>
-                      <View
-                        style={[
-                          styles.scoreOverlayBadge,
-                          { backgroundColor: scoreBoxStyle.badgeBg },
-                        ]}
-                      >
-                        <Text style={styles.scoreOverlayText}>
-                          {analysis.score}
-                        </Text>
-                      </View>
+                      {hasIngredients ? (
+                        <View
+                          style={[
+                            styles.scoreOverlayBadge,
+                            { backgroundColor: scoreBoxStyle.badgeBg },
+                          ]}
+                        >
+                          <Text style={styles.scoreOverlayText}>
+                            {analysis.score}
+                          </Text>
+                        </View>
+                      ) : null}
                     </View>
-                  ) : (
+                  ) : hasIngredients ? (
                     <View
                       style={[
                         styles.scoreSquare,
@@ -314,6 +388,14 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                       >
                         {analysis.score}
                       </Text>
+                    </View>
+                  ) : (
+                    <View style={styles.pendingSquare}>
+                      <Ionicons
+                        name="flask-outline"
+                        size={20}
+                        color={COLORS.textMuted}
+                      />
                     </View>
                   )}
 
@@ -340,34 +422,45 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                         )}
                       </Text>
                     </View>
+                    {!hasIngredients && item.notes ? (
+                      <Text style={styles.notePreview} numberOfLines={1}>
+                        {item.notes}
+                      </Text>
+                    ) : null}
                   </View>
 
                   <View style={styles.cardRight}>
                     <View
                       style={[
                         styles.statusPill,
-                        needsSwap
-                          ? styles.statusPillDanger
-                          : isCaution
-                            ? styles.statusPillCaution
-                            : styles.statusPillSafe,
+                        !hasIngredients
+                          ? styles.statusPillNeutral
+                          : needsSwap
+                            ? styles.statusPillDanger
+                            : isCaution
+                              ? styles.statusPillCaution
+                              : styles.statusPillSafe,
                       ]}
                     >
                       <Text
                         style={[
                           styles.statusPillText,
-                          needsSwap
-                            ? styles.statusTextDanger
-                            : isCaution
-                              ? styles.statusTextCaution
-                              : styles.statusTextSafe,
+                          !hasIngredients
+                            ? styles.statusTextNeutral
+                            : needsSwap
+                              ? styles.statusTextDanger
+                              : isCaution
+                                ? styles.statusTextCaution
+                                : styles.statusTextSafe,
                         ]}
                       >
-                        {needsSwap
-                          ? t('shelf.statusSwap')
-                          : isCaution
-                            ? t('result.verdictWarning')
-                            : t('shelf.statusSafe')}
+                        {!hasIngredients
+                          ? t('shelf.statusNoIngredients')
+                          : needsSwap
+                            ? t('shelf.statusSwap')
+                            : isCaution
+                              ? t('result.verdictWarning')
+                              : t('shelf.statusSafe')}
                       </Text>
                     </View>
                     <View style={styles.cardActionsRow}>
@@ -391,7 +484,9 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
                         </Text>
                       </TouchableOpacity>
                       <Text style={styles.viewScanText}>
-                        {t('shelf.viewScan')}
+                        {hasIngredients
+                          ? t('shelf.viewScan')
+                          : t('shelf.addIngredients')}
                       </Text>
                     </View>
                   </View>
@@ -422,7 +517,7 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
         )}
       </ScrollView>
 
-      {/* Edit Brand & Product Name Modal */}
+      {/* Edit Brand, Product Name, Category & Remove Modal */}
       <Modal
         visible={editingItem !== null}
         transparent
@@ -435,65 +530,116 @@ export const ShelfScreen: React.FC<Props> = ({ navigation }) => {
         >
           <Pressable style={styles.modalBackdropPress} onPress={closeEditModal}>
             <Pressable style={styles.modalCard} onPress={() => undefined}>
-              <Text style={styles.modalTitle}>
-                {t('shelf.editModalTitle')}
-              </Text>
-
-              <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>
-                  {t('shelf.editBrandLabel')}
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Text style={styles.modalTitle}>
+                  {t('shelf.editModalTitle')}
                 </Text>
-                <TextInput
-                  value={draftBrand}
-                  onChangeText={setDraftBrand}
-                  placeholder={t('scan.brandPlaceholder')}
-                  placeholderTextColor={COLORS.textMuted}
-                  style={styles.modalInput}
-                />
-              </View>
 
-              <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>
-                  {t('shelf.editNameLabel')}
-                </Text>
-                <TextInput
-                  value={draftName}
-                  onChangeText={(text) => {
-                    setDraftName(text);
-                    if (editError && text.trim()) setEditError(false);
-                  }}
-                  placeholder={t('scan.productPlaceholder')}
-                  placeholderTextColor={COLORS.textMuted}
-                  style={[
-                    styles.modalInput,
-                    editError && styles.modalInputError,
-                  ]}
-                />
-                {editError && (
-                  <Text style={styles.fieldError}>
-                    {t('shelf.editNameRequired')}
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>
+                    {t('shelf.editBrandLabel')}
                   </Text>
-                )}
-              </View>
+                  <TextInput
+                    value={draftBrand}
+                    onChangeText={setDraftBrand}
+                    placeholder={t('scan.brandPlaceholder')}
+                    placeholderTextColor={COLORS.textMuted}
+                    style={styles.modalInput}
+                  />
+                </View>
 
-              <View style={styles.modalBtnRow}>
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>
+                    {t('shelf.editNameLabel')}
+                  </Text>
+                  <TextInput
+                    value={draftName}
+                    onChangeText={(text) => {
+                      setDraftName(text);
+                      if (editError && text.trim()) setEditError(false);
+                    }}
+                    placeholder={t('scan.productPlaceholder')}
+                    placeholderTextColor={COLORS.textMuted}
+                    style={[
+                      styles.modalInput,
+                      editError && styles.modalInputError,
+                    ]}
+                  />
+                  {editError && (
+                    <Text style={styles.fieldError}>
+                      {t('shelf.editNameRequired')}
+                    </Text>
+                  )}
+                </View>
+
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>
+                    {t('wishlist.categoryLabel')}
+                  </Text>
+                  <View style={styles.categoryWrap}>
+                    {PRODUCT_CATEGORIES.map((cat) => {
+                      const active = draftCategory === cat;
+                      return (
+                        <TouchableOpacity
+                          key={cat}
+                          activeOpacity={0.82}
+                          onPress={() => setDraftCategory(cat)}
+                          style={[
+                            styles.catChip,
+                            active && styles.catChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.catChipText,
+                              active && styles.catChipTextActive,
+                            ]}
+                          >
+                            {categoryLabel(t, cat)}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={styles.modalBtnRow}>
+                  <TouchableOpacity
+                    activeOpacity={0.82}
+                    style={styles.modalCancelBtn}
+                    onPress={closeEditModal}
+                  >
+                    <Text style={styles.modalCancelText}>
+                      {t('common.cancel')}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    activeOpacity={0.86}
+                    style={styles.modalSaveBtn}
+                    onPress={handleSaveEdit}
+                  >
+                    <Text style={styles.modalSaveText}>{t('common.save')}</Text>
+                  </TouchableOpacity>
+                </View>
+
                 <TouchableOpacity
-                  activeOpacity={0.82}
-                  style={styles.modalCancelBtn}
-                  onPress={closeEditModal}
+                  activeOpacity={0.8}
+                  onPress={handleDeleteShelfItem}
+                  style={styles.deleteShelfBtn}
                 >
-                  <Text style={styles.modalCancelText}>
-                    {t('common.cancel')}
+                  <Ionicons
+                    name="trash-outline"
+                    size={15}
+                    color={COLORS.coralText}
+                  />
+                  <Text style={styles.deleteShelfBtnText}>
+                    {t('result.removeLabel')}
                   </Text>
                 </TouchableOpacity>
-                <TouchableOpacity
-                  activeOpacity={0.86}
-                  style={styles.modalSaveBtn}
-                  onPress={handleSaveEdit}
-                >
-                  <Text style={styles.modalSaveText}>{t('common.save')}</Text>
-                </TouchableOpacity>
-              </View>
+              </ScrollView>
             </Pressable>
           </Pressable>
         </KeyboardAvoidingView>
@@ -519,7 +665,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING.sm,
     marginBottom: SPACING.md,
+  },
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    flexShrink: 1,
   },
   headline: {
     fontSize: 30,
@@ -530,13 +683,42 @@ const styles = StyleSheet.create({
   countPill: {
     backgroundColor: COLORS.emeraldSoft,
     borderRadius: RADIUS.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
   countPillText: {
-    fontSize: 12.5,
+    fontSize: 11.5,
     fontWeight: '700',
     color: COLORS.emeraldText,
+  },
+  wishlistBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.forestCard,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    ...SHADOW,
+  },
+  wishlistBtnText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: COLORS.textOnDark,
+  },
+  wishlistBadge: {
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: COLORS.emeraldGlow,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  wishlistBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: COLORS.forestBg,
   },
   summaryBanner: {
     backgroundColor: COLORS.forestCard,
@@ -656,6 +838,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  pendingSquare: {
+    width: 50,
+    height: 50,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    backgroundColor: COLORS.neutralSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   scoreText: {
     fontSize: 17,
     fontWeight: '800',
@@ -700,6 +892,11 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
     fontWeight: '500',
   },
+  notePreview: {
+    fontSize: 11,
+    color: COLORS.textSecondary,
+    fontStyle: 'italic',
+  },
   cardRight: {
     alignItems: 'flex-end',
     gap: 6,
@@ -708,6 +905,9 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.pill,
     paddingHorizontal: 9,
     paddingVertical: 3,
+  },
+  statusPillNeutral: {
+    backgroundColor: COLORS.neutralSoft,
   },
   statusPillDanger: {
     backgroundColor: COLORS.coralSoft,
@@ -722,6 +922,9 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '700',
   },
+  statusTextNeutral: {
+    color: COLORS.textSecondary,
+  },
   statusTextDanger: {
     color: COLORS.coralText,
   },
@@ -732,7 +935,7 @@ const styles = StyleSheet.create({
     color: COLORS.emeraldText,
   },
   viewScanText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
     color: COLORS.emeraldText,
   },
@@ -795,21 +998,24 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     paddingHorizontal: SPACING.xl,
+    paddingVertical: SPACING.xl,
   },
   modalCard: {
     backgroundColor: COLORS.cardWhite,
     borderRadius: RADIUS.xl,
     padding: SPACING.xl,
-    gap: SPACING.md,
+    maxHeight: '85%',
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: '800',
     color: COLORS.textPrimary,
     fontFamily: SERIF_FONT,
+    marginBottom: SPACING.md,
   },
   fieldGroup: {
     gap: 6,
+    marginBottom: SPACING.md,
   },
   fieldLabel: {
     fontSize: 11,
@@ -834,6 +1040,32 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: COLORS.coralText,
+  },
+  categoryWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  catChip: {
+    backgroundColor: COLORS.creamBg,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  catChipActive: {
+    backgroundColor: COLORS.forestCard,
+    borderColor: COLORS.forestCard,
+  },
+  catChipText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: COLORS.textSecondary,
+  },
+  catChipTextActive: {
+    color: COLORS.textOnDark,
+    fontWeight: '700',
   },
   modalBtnRow: {
     flexDirection: 'row',
@@ -863,5 +1095,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: COLORS.textOnDark,
+  },
+  deleteShelfBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: SPACING.md,
+    paddingVertical: 10,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.coralSoft,
+    borderWidth: 1,
+    borderColor: COLORS.coralBorder,
+  },
+  deleteShelfBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.coralText,
   },
 });

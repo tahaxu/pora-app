@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { callGeminiJson } from '../services/geminiService';
+import { translateIngredientsWithProxy } from '../services/geminiService';
 import type { IngredientRecord } from '../types/inci';
 import { useI18n } from './index';
 import { getLanguageMeta, type LanguageCode } from './languages';
@@ -135,9 +135,9 @@ export function primeIngredientTranslationCache(
 export async function translateIngredientRecords(
   records: IngredientRecord[],
   language: LanguageCode,
-  apiKey: string
+  proxyEnabled: boolean
 ): Promise<void> {
-  if (language === 'en' || !apiKey.trim() || records.length === 0) return;
+  if (language === 'en' || !proxyEnabled || records.length === 0) return;
   await hydrate(language);
 
   const cache = (memoryCache[language] ??= {});
@@ -166,23 +166,13 @@ export async function translateIngredientRecords(
         keyBenefits: r.keyBenefits,
       }));
 
-      const prompt =
-        `You are a professional dermatology/cosmetics translator. Translate the text fields of these skincare ingredient records into ${targetName}. ` +
-        'Rules: (1) Return STRICT JSON: {"items":[{"id":"...","category":"...","quickVerdict":"...","whyItAffectsYou":"...","bestFor":["..."],"watchOutIf":["..."],"keyBenefits":["..."]}]}. ' +
-        '(2) Keep every "id" exactly as given and keep each array the SAME length and order. ' +
-        '(3) Do NOT translate INCI ingredient names, chemical names, brand names, numbers, percentages or abbreviations (e.g. AHA, BHA, pH, SPF, UV). ' +
-        '(4) Use natural, accurate, consumer-friendly skincare terminology that a native speaker would use; keep the tone concise. ' +
-        '(5) Output only JSON.\n\nRECORDS:\n' +
-        JSON.stringify(payload);
-
-      const res = await callGeminiJson<{
-        items?: (Partial<TranslatableFields> & { id?: string })[];
-      }>({
-        apiKey,
-        parts: [{ text: prompt }],
-        timeoutMs: 30000,
+      const res = await translateIngredientsWithProxy({
+        items: payload,
+        languageName: targetName,
       });
-      if (!res.ok || !Array.isArray(res.data.items)) return;
+      if (!res.ok || res.data.status !== 'OK' || !Array.isArray(res.data.items)) {
+        return;
+      }
 
       let changed = false;
       for (const source of batch) {
@@ -233,7 +223,7 @@ export function useLocalizedIngredients(
   records: (IngredientRecord | null | undefined)[]
 ): { records: (IngredientRecord | null)[]; translating: boolean } {
   const { language } = useI18n();
-  const { geminiApiKey } = useApp();
+  const { aiProxyConfigured } = useApp();
   const version = useCacheVersion();
   const [translating, setTranslating] = useState(false);
 
@@ -244,7 +234,7 @@ export function useLocalizedIngredients(
   const signature = valid.map((r) => r.id).join('|');
 
   useEffect(() => {
-    if (language === 'en' || valid.length === 0 || !geminiApiKey) {
+    if (language === 'en' || valid.length === 0 || !aiProxyConfigured) {
       setTranslating(false);
       return;
     }
@@ -257,7 +247,7 @@ export function useLocalizedIngredients(
     }
     let cancelled = false;
     setTranslating(true);
-    translateIngredientRecords(valid, language, geminiApiKey)
+    translateIngredientRecords(valid, language, aiProxyConfigured)
       .catch(() => undefined)
       .finally(() => {
         if (!cancelled) setTranslating(false);
@@ -266,7 +256,7 @@ export function useLocalizedIngredients(
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [language, signature, geminiApiKey]);
+  }, [language, signature, aiProxyConfigured]);
 
   const localized = useMemo(
     () => records.map((r) => (r ? applyTranslation(r, language) : null)),

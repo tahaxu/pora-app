@@ -15,9 +15,18 @@ export interface ResultScreenParams {
 }
 
 export type MainTabParamList = {
-  Scan: { resetAt?: number } | undefined;
+  Scan:
+    | {
+        resetAt?: number;
+        prefillBrand?: string;
+        prefillName?: string;
+        prefillCategory?: string;
+        prefillShelfId?: string;
+      }
+    | undefined;
   Search: { initialQuery?: string } | undefined;
   Shelf: undefined;
+  Routine: undefined;
   Profile: undefined;
 };
 
@@ -26,8 +35,12 @@ export type RootStackParamList = {
   OnboardingSkinType: { mode?: 'onboarding' | 'edit' } | undefined;
   OnboardingConcerns: { mode?: 'onboarding' | 'edit' } | undefined;
   Paywall:
-    | { mode?: 'onboarding' | 'manage' | 'limit'; limitSource?: 'scan' | 'search' }
+    | {
+        mode?: 'onboarding' | 'manage' | 'limit';
+        limitSource?: 'scan' | 'search' | 'conflicts' | 'routine_ai';
+      }
     | undefined;
   MainTabs: NavigatorScreenParams<MainTabParamList> | undefined;
   Result: ResultScreenParams;
+  Wishlist: undefined;
 };

@@ -10,6 +10,7 @@ const TAB_LABEL_KEYS: Record<string, TranslationKey> = {
   Scan: 'tabs.scan',
   Search: 'tabs.search',
   Shelf: 'tabs.shelf',
+  Routine: 'tabs.routine',
   Profile: 'tabs.profile',
 };
 
@@ -20,6 +21,7 @@ const TAB_ICONS: Record<
   Scan: { active: 'scan', inactive: 'scan-outline' },
   Search: { active: 'search', inactive: 'search-outline' },
   Shelf: { active: 'bookmark', inactive: 'bookmark-outline' },
+  Routine: { active: 'time', inactive: 'time-outline' },
   Profile: { active: 'person', inactive: 'person-outline' },
 };
 
@@ -110,6 +112,9 @@ export const FloatingTabBar: React.FC<BottomTabBarProps> = ({
                 color={isFocused ? activeColor : inactiveColor}
               />
               <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
                 style={[
                   styles.tabLabel,
                   { color: isFocused ? activeColor : inactiveColor },
@@ -153,6 +158,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
+    paddingHorizontal: 2,
     borderRadius: RADIUS.xl,
     gap: 2,
   },
@@ -163,7 +169,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.forestCard,
   },
   tabLabel: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '600',
   },
   tabLabelActive: {

@@ -48,8 +48,15 @@ export function inferCategory(text: string): string {
   if (/(eye\s*cream|eye\s*gel|eye\s*care|göz|goz)/.test(lower)) {
     return 'Eye Care';
   }
+  if (
+    /(exfoliat\w*|eksfoliyan|peel|scrub|\baha\b|\bbha\b|glycolic|salicylic|lactic|mandelic)/.test(
+      lower
+    )
+  ) {
+    return 'Exfoliant';
+  }
   if (/(toner|tonic|mist|tonik)/.test(lower)) return 'Toner';
-  if (/(mask|peel|exfoliant|maske)/.test(lower)) return 'Mask';
+  if (/(mask|maske)/.test(lower)) return 'Mask';
   if (/(oil|balm|yağ|yag)/.test(lower)) return 'Oil';
   if (/(moistur|lotion|cream|gel|hydrat|nemlendir|krem)/.test(lower)) {
     return 'Moisturizer';

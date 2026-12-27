@@ -1,0 +1,25 @@
+name = "porecheck-ai-proxy"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# Never put GEMINI_API_KEY or REVENUECAT_SECRET_KEY in this file.
+# Set secrets via:
+#   npx wrangler secret put GEMINI_API_KEY
+#   npx wrangler secret put REVENUECAT_SECRET_KEY   (optional, for future Pro verification)
+
+[[ratelimits]]
+name = "AI_RATE_LIMITER"
+namespace_id = "1001"
+
+[ratelimits.simple]
+limit = 20
+period = 60
+
+[vars]
+# Comma-separated browser origins allowed for CORS (e.g. "https://porecheck.vercel.app").
+# Empty string allows native mobile requests (no Origin header) and permissive web CORS.
+ALLOWED_ORIGINS = ""
+
+# Set to "true" once REVENUECAT_SECRET_KEY is configured and the app sends X-App-User-Id.
+ENFORCE_REVENUECAT_AUTH = "false"
+REVENUECAT_ENTITLEMENT_ID = "pro"

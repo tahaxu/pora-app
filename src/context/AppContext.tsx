@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isAiProxyConfigured } from '../services/geminiService';
 import {
   getCustomerInfoSafe,
   hasActiveProEntitlement,
@@ -22,9 +23,12 @@ import { cancelTrialReminderNotifications } from '../services/trialNotifications
 import type {
   IngredientRecord,
   ProPlan,
+  RoutineSlot,
+  RoutineState,
   ScanMatchSource,
   ShelfProduct,
   SkinProfile,
+  WishlistItem,
 } from '../types/inci';
 import { normalizeIngredientKey } from '../utils/analyzer';
 
@@ -45,12 +49,20 @@ export const DEFAULT_SKIN_PROFILE: SkinProfile = {
   concerns: ['comedones', 'fungal'],
 };
 
+const EMPTY_ROUTINE: RoutineState = {
+  morning: [],
+  noon: [],
+  evening: [],
+};
+
 interface PersistedState {
   hasCompletedOnboarding: boolean;
   profile: SkinProfile;
   isPro: boolean;
   proPlan: ProPlan;
   shelf: ShelfProduct[];
+  wishlist: WishlistItem[];
+  routine: RoutineState;
   dynamicIngredients: Record<string, IngredientRecord>;
   freeScansUsed: number;
   unlockedSearchIds: string[];
@@ -63,12 +75,24 @@ export interface SaveShelfInput {
   category: string;
   meta: string;
   rawIngredients: string;
+  notes?: string;
   scannedAtLabel?: string;
   scannedAt?: number;
   photoUri?: string;
   officialImageUrl?: string;
   matchSource?: ScanMatchSource;
 }
+
+export interface WishlistInput {
+  brand: string;
+  name: string;
+  category: string;
+  notes?: string;
+}
+
+export type MoveWishlistResult =
+  | { ok: true; product: ShelfProduct }
+  | { ok: false; reason: 'not_found' | 'duplicate'; existing?: ShelfProduct };
 
 interface AppContextValue {
   hydrated: boolean;
@@ -77,7 +101,9 @@ interface AppContextValue {
   isPro: boolean;
   proPlan: ProPlan;
   shelf: ShelfProduct[];
-  geminiApiKey: string;
+  wishlist: WishlistItem[];
+  routine: RoutineState;
+  aiProxyConfigured: boolean;
   dynamicIngredients: Record<string, IngredientRecord>;
   freeScansUsed: number;
   freeScansRemaining: number;
@@ -98,17 +124,21 @@ interface AppContextValue {
   saveToShelf: (item: SaveShelfInput) => ShelfProduct;
   updateShelfItem: (
     id: string,
-    updates: { name: string; brand?: string }
+    updates: { name: string; brand?: string; category?: string }
   ) => void;
   removeFromShelf: (id: string) => void;
   findShelfItem: (name: string) => ShelfProduct | undefined;
+  addWishlistItem: (input: WishlistInput) => WishlistItem;
+  updateWishlistItem: (id: string, updates: WishlistInput) => void;
+  removeWishlistItem: (id: string) => void;
+  moveWishlistToShelf: (wishlistId: string) => MoveWishlistResult;
+  addToRoutine: (slot: RoutineSlot, shelfItemId: string) => void;
+  removeFromRoutine: (slot: RoutineSlot, shelfItemId: string) => void;
+  setRoutine: (next: RoutineState) => void;
   clearAllData: () => Promise<void>;
 }
 
-const ENV_GEMINI_KEY =
-  typeof process !== 'undefined' && process.env?.EXPO_PUBLIC_GEMINI_API_KEY
-    ? process.env.EXPO_PUBLIC_GEMINI_API_KEY.trim()
-    : '';
+const AI_PROXY_CONFIGURED = isAiProxyConfigured();
 
 const DEFAULT_PERSISTED: PersistedState = {
   hasCompletedOnboarding: false,
@@ -116,6 +146,8 @@ const DEFAULT_PERSISTED: PersistedState = {
   isPro: false,
   proPlan: 'yearly',
   shelf: [],
+  wishlist: [],
+  routine: EMPTY_ROUTINE,
   dynamicIngredients: {},
   freeScansUsed: 0,
   unlockedSearchIds: [],
@@ -124,7 +156,7 @@ const DEFAULT_PERSISTED: PersistedState = {
 const AppContext = createContext<AppContextValue>({
   hydrated: false,
   ...DEFAULT_PERSISTED,
-  geminiApiKey: ENV_GEMINI_KEY,
+  aiProxyConfigured: AI_PROXY_CONFIGURED,
   freeScansRemaining: FREE_SCAN_LIMIT,
   canScan: true,
   freeSearchesUsed: 0,
@@ -148,6 +180,7 @@ const AppContext = createContext<AppContextValue>({
     scannedAtLabel: item.scannedAtLabel ?? 'Just now',
     scannedAt: item.scannedAt ?? Date.now(),
     rawIngredients: item.rawIngredients,
+    notes: item.notes,
     photoUri: item.photoUri,
     officialImageUrl: item.officialImageUrl,
     matchSource: item.matchSource,
@@ -155,8 +188,82 @@ const AppContext = createContext<AppContextValue>({
   updateShelfItem: () => undefined,
   removeFromShelf: () => undefined,
   findShelfItem: () => undefined,
+  addWishlistItem: (input) => ({
+    id: `wish-${Date.now()}`,
+    brand: input.brand,
+    name: input.name,
+    category: input.category,
+    notes: input.notes,
+    createdAt: Date.now(),
+  }),
+  updateWishlistItem: () => undefined,
+  removeWishlistItem: () => undefined,
+  moveWishlistToShelf: () => ({ ok: false, reason: 'not_found' }),
+  addToRoutine: () => undefined,
+  removeFromRoutine: () => undefined,
+  setRoutine: () => undefined,
   clearAllData: async () => undefined,
 });
+
+function sanitizeSlotIds(raw: unknown, validShelfIds: Set<string>): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of raw) {
+    if (typeof id !== 'string' || !id || seen.has(id)) continue;
+    if (!validShelfIds.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+function sanitizeRoutine(raw: unknown, shelf: ShelfProduct[]): RoutineState {
+  const validIds = new Set(shelf.map((item) => item.id));
+  if (!raw || typeof raw !== 'object') {
+    return { morning: [], noon: [], evening: [] };
+  }
+  const obj = raw as Partial<RoutineState>;
+  return {
+    morning: sanitizeSlotIds(obj.morning, validIds),
+    noon: sanitizeSlotIds(obj.noon, validIds),
+    evening: sanitizeSlotIds(obj.evening, validIds),
+  };
+}
+
+function sanitizeWishlist(raw: unknown): WishlistItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: WishlistItem[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const entry = item as Partial<WishlistItem>;
+    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    const brand = typeof entry.brand === 'string' ? entry.brand.trim() : '';
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    const category =
+      typeof entry.category === 'string' && entry.category.trim()
+        ? entry.category.trim()
+        : 'Skincare';
+    if (!id || !brand || !name || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      brand,
+      name,
+      category,
+      notes:
+        typeof entry.notes === 'string' && entry.notes.trim()
+          ? entry.notes.trim()
+          : undefined,
+      createdAt:
+        typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)
+          ? entry.createdAt
+          : Date.now(),
+    });
+  }
+  return out;
+}
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
@@ -173,8 +280,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           const parsed = JSON.parse(raw) as Partial<PersistedState>;
           const rawShelf = Array.isArray(parsed.shelf) ? parsed.shelf : [];
           const cleanedShelf = rawShelf.filter(
-            (item) => item && !LEGACY_SEEDED_SHELF_IDS.has(item.id)
+            (item) =>
+              item &&
+              typeof item.id === 'string' &&
+              !LEGACY_SEEDED_SHELF_IDS.has(item.id)
           );
+          const cleanedWishlist = sanitizeWishlist(parsed.wishlist);
+          const cleanedRoutine = sanitizeRoutine(parsed.routine, cleanedShelf);
+
           const hydratedState: PersistedState = {
             hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),
             profile:
@@ -191,6 +304,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
                 ? parsed.proPlan
                 : 'yearly',
             shelf: cleanedShelf,
+            wishlist: cleanedWishlist,
+            routine: cleanedRoutine,
             dynamicIngredients:
               parsed.dynamicIngredients &&
               typeof parsed.dynamicIngredients === 'object'
@@ -210,7 +325,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
               : [],
           };
           setState(hydratedState);
-          if (cleanedShelf.length !== rawShelf.length) {
+
+          const rawRoutineObj =
+            parsed.routine && typeof parsed.routine === 'object'
+              ? (parsed.routine as Partial<RoutineState>)
+              : undefined;
+          const routineCountBefore =
+            (Array.isArray(rawRoutineObj?.morning)
+              ? rawRoutineObj.morning.length
+              : 0) +
+            (Array.isArray(rawRoutineObj?.noon)
+              ? rawRoutineObj.noon.length
+              : 0) +
+            (Array.isArray(rawRoutineObj?.evening)
+              ? rawRoutineObj.evening.length
+              : 0);
+          const routineCountAfter =
+            cleanedRoutine.morning.length +
+            cleanedRoutine.noon.length +
+            cleanedRoutine.evening.length;
+
+          if (
+            cleanedShelf.length !== rawShelf.length ||
+            routineCountAfter !== routineCountBefore
+          ) {
             AsyncStorage.setItem(
               STORAGE_KEY,
               JSON.stringify(hydratedState)
@@ -248,7 +386,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     [persist]
   );
 
+  // Wait until AsyncStorage hydration finishes so persisted isPro never races with live RevenueCat state.
   useEffect(() => {
+    if (!hydrated) return;
     let mounted = true;
     const ready = initRevenueCat();
     if (!ready) return;
@@ -276,7 +416,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       mounted = false;
       unsubscribe();
     };
-  }, [updateState]);
+  }, [hydrated, updateState]);
 
   const setProfile = useCallback(
     (nextProfile: SkinProfile) => {
@@ -409,6 +549,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         scannedAtLabel: input.scannedAtLabel ?? 'Just now',
         scannedAt: input.scannedAt ?? now,
         rawIngredients: input.rawIngredients,
+        notes: input.notes?.trim() || undefined,
         photoUri: input.photoUri,
         officialImageUrl: input.officialImageUrl,
         matchSource: input.matchSource,
@@ -433,6 +574,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             category: input.category.trim() || existing.category,
             meta: input.meta.trim() || existing.meta,
             rawIngredients: input.rawIngredients,
+            notes: input.notes !== undefined ? input.notes.trim() || undefined : existing.notes,
             scannedAtLabel: input.scannedAtLabel ?? 'Just now',
             scannedAt: input.scannedAt ?? now,
             photoUri: input.photoUri ?? existing.photoUri,
@@ -458,10 +600,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const updateShelfItem = useCallback(
-    (id: string, updates: { name: string; brand?: string }) => {
+    (
+      id: string,
+      updates: { name: string; brand?: string; category?: string }
+    ) => {
       const cleanName = updates.name.trim();
       if (!cleanName) return;
       const cleanBrand = updates.brand?.trim() || undefined;
+      const cleanCategory = updates.category?.trim();
       updateState((prev) => ({
         ...prev,
         shelf: prev.shelf.map((item) =>
@@ -470,6 +616,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
                 ...item,
                 name: cleanName,
                 brand: cleanBrand,
+                category: cleanCategory || item.category,
               }
             : item
         ),
@@ -483,6 +630,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       updateState((prev) => ({
         ...prev,
         shelf: prev.shelf.filter((item) => item.id !== id),
+        routine: {
+          morning: prev.routine.morning.filter((itemId) => itemId !== id),
+          noon: prev.routine.noon.filter((itemId) => itemId !== id),
+          evening: prev.routine.evening.filter((itemId) => itemId !== id),
+        },
       }));
     },
     [updateState]
@@ -499,6 +651,150 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     [state.shelf]
   );
 
+  const addWishlistItem = useCallback(
+    (input: WishlistInput): WishlistItem => {
+      const item: WishlistItem = {
+        id: `wish-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        brand: input.brand.trim(),
+        name: input.name.trim(),
+        category: input.category.trim() || 'Skincare',
+        notes: input.notes?.trim() || undefined,
+        createdAt: Date.now(),
+      };
+      updateState((prev) => ({
+        ...prev,
+        wishlist: [item, ...prev.wishlist],
+      }));
+      return item;
+    },
+    [updateState]
+  );
+
+  const updateWishlistItem = useCallback(
+    (id: string, updates: WishlistInput) => {
+      const cleanBrand = updates.brand.trim();
+      const cleanName = updates.name.trim();
+      if (!cleanBrand || !cleanName) return;
+      updateState((prev) => ({
+        ...prev,
+        wishlist: prev.wishlist.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                brand: cleanBrand,
+                name: cleanName,
+                category: updates.category.trim() || item.category,
+                notes: updates.notes?.trim() || undefined,
+              }
+            : item
+        ),
+      }));
+    },
+    [updateState]
+  );
+
+  const removeWishlistItem = useCallback(
+    (id: string) => {
+      updateState((prev) => ({
+        ...prev,
+        wishlist: prev.wishlist.filter((item) => item.id !== id),
+      }));
+    },
+    [updateState]
+  );
+
+  const moveWishlistToShelf = useCallback(
+    (wishlistId: string): MoveWishlistResult => {
+      const target = state.wishlist.find((item) => item.id === wishlistId);
+      if (!target) {
+        return { ok: false, reason: 'not_found' };
+      }
+
+      const normBrand = target.brand.trim().toLowerCase();
+      const normName = target.name.trim().toLowerCase();
+      const duplicate = state.shelf.find(
+        (entry) =>
+          (entry.brand?.trim() || '').toLowerCase() === normBrand &&
+          entry.name.trim().toLowerCase() === normName
+      );
+      if (duplicate) {
+        return { ok: false, reason: 'duplicate', existing: duplicate };
+      }
+
+      const now = Date.now();
+      const product: ShelfProduct = {
+        id: `shelf-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        name: target.name.trim(),
+        brand: target.brand.trim(),
+        category: target.category.trim() || 'Skincare',
+        meta: '',
+        scannedAtLabel: 'Just now',
+        scannedAt: now,
+        rawIngredients: '',
+        notes: target.notes?.trim() || undefined,
+        matchSource: 'manual',
+      };
+
+      updateState((prev) => {
+        const dupInside = prev.shelf.some(
+          (entry) =>
+            (entry.brand?.trim() || '').toLowerCase() === normBrand &&
+            entry.name.trim().toLowerCase() === normName
+        );
+        if (dupInside) return prev;
+        return {
+          ...prev,
+          shelf: [product, ...prev.shelf],
+          wishlist: prev.wishlist.filter((item) => item.id !== wishlistId),
+        };
+      });
+
+      return { ok: true, product };
+    },
+    [state.wishlist, state.shelf, updateState]
+  );
+
+  const addToRoutine = useCallback(
+    (slot: RoutineSlot, shelfItemId: string) => {
+      if (!shelfItemId) return;
+      updateState((prev) => {
+        if (!prev.shelf.some((item) => item.id === shelfItemId)) return prev;
+        if (prev.routine[slot].includes(shelfItemId)) return prev;
+        return {
+          ...prev,
+          routine: {
+            ...prev.routine,
+            [slot]: [...prev.routine[slot], shelfItemId],
+          },
+        };
+      });
+    },
+    [updateState]
+  );
+
+  const removeFromRoutine = useCallback(
+    (slot: RoutineSlot, shelfItemId: string) => {
+      updateState((prev) => ({
+        ...prev,
+        routine: {
+          ...prev.routine,
+          [slot]: prev.routine[slot].filter((id) => id !== shelfItemId),
+        },
+      }));
+    },
+    [updateState]
+  );
+
+  const setRoutine = useCallback(
+    (next: RoutineState) => {
+      updateState((prev) => ({
+        ...prev,
+        routine: sanitizeRoutine(next, prev.shelf),
+      }));
+    },
+    [updateState]
+  );
+
   const clearAllData = useCallback(async () => {
     const nextState = await new Promise<PersistedState>((resolve) => {
       setState((prev) => {
@@ -509,6 +805,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             concerns: [...DEFAULT_SKIN_PROFILE.concerns],
           },
           shelf: [],
+          wishlist: [],
+          routine: { morning: [], noon: [], evening: [] },
         };
         resolve(updated);
         return updated;
@@ -539,7 +837,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       isPro: state.isPro,
       proPlan: state.proPlan,
       shelf: state.shelf,
-      geminiApiKey: ENV_GEMINI_KEY,
+      wishlist: state.wishlist,
+      routine: state.routine,
+      aiProxyConfigured: AI_PROXY_CONFIGURED,
       dynamicIngredients: state.dynamicIngredients,
       freeScansUsed: state.freeScansUsed,
       freeScansRemaining,
@@ -561,6 +861,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       updateShelfItem,
       removeFromShelf,
       findShelfItem,
+      addWishlistItem,
+      updateWishlistItem,
+      removeWishlistItem,
+      moveWishlistToShelf,
+      addToRoutine,
+      removeFromRoutine,
+      setRoutine,
       clearAllData,
     }),
     [
@@ -584,6 +891,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       updateShelfItem,
       removeFromShelf,
       findShelfItem,
+      addWishlistItem,
+      updateWishlistItem,
+      removeWishlistItem,
+      moveWishlistToShelf,
+      addToRoutine,
+      removeFromRoutine,
+      setRoutine,
       clearAllData,
     ]
   );

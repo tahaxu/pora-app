@@ -1,19 +1,27 @@
 import { Platform } from 'react-native';
+import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import type { IngredientRecord } from '../types/inci';
 import { lookupIngredient, parseIngredientList } from '../utils/analyzer';
 import {
-  extractIngredientsFromImageWithGemini,
-  validateAndEnrichIngredientsWithGemini,
-  type GeminiCallError,
+  extractIngredientsFromImageWithProxy,
+  isAiProxyConfigured,
+  validateAndEnrichIngredientsWithProxy,
+  type ProxyCallErrorKind,
+  type SupportedProxyMimeType,
 } from './geminiService';
+
+const MAX_PROXY_IMAGE_BYTES = 1_400_000; // Keep comfortably under Worker's 1.5 MB image / 2 MB body cap.
 
 export type ExtractErrorCode =
   | 'no_ingredients'
+  | 'unclear_image'
   | 'ai_not_configured'
   | 'ai_auth'
+  | 'rate_limited'
   | 'network'
-  | 'ai_unavailable';
+  | 'ai_unavailable'
+  | 'aborted';
 
 export type ExtractStageCode = 'ai_vision' | 'backup_ocr' | 'local_ocr';
 
@@ -24,13 +32,15 @@ export type PrepareErrorCode =
   | 'no_valid_after_noise'
   | 'ai_not_configured'
   | 'ai_auth'
+  | 'rate_limited'
   | 'network'
-  | 'ai_unavailable';
+  | 'ai_unavailable'
+  | 'aborted';
 
 export interface ExtractIngredientsOutcome {
   ok: boolean;
   ingredientsText: string;
-  engine: 'gemini' | 'mlkit_vision' | 'cloud_ocr' | 'none';
+  engine: 'proxy_ai' | 'mlkit_vision' | 'cloud_ocr' | 'none';
   error?: string;
   errorCode?: ExtractErrorCode;
 }
@@ -108,26 +118,38 @@ function extractStrictIngredientsFromRawOcr(rawText: string): string[] {
   });
 }
 
-/**
- * Reads raw base64 bytes from a URI without resizing, cropping, re-encoding,
- * or altering the captured photo in any way.
- */
+function estimateBase64Bytes(base64: string): number {
+  const cleaned = base64.replace(/\s+/g, '');
+  const padding = cleaned.endsWith('==') ? 2 : cleaned.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((cleaned.length * 3) / 4) - padding);
+}
+
+function normalizeMimeType(mime?: string): SupportedProxyMimeType {
+  const lower = (mime ?? '').toLowerCase();
+  if (lower.includes('png')) return 'image/png';
+  if (lower.includes('webp')) return 'image/webp';
+  return 'image/jpeg';
+}
+
 async function readRawBase64FromUri(
   uri: string,
   fallbackMime = 'image/jpeg'
-): Promise<{ base64?: string; mimeType: string }> {
+): Promise<{ base64?: string; mimeType: SupportedProxyMimeType }> {
   const dataMatch = uri.match(/^data:([^;]+);base64,(.*)$/s);
   if (dataMatch) {
-    return { mimeType: dataMatch[1] || fallbackMime, base64: dataMatch[2] };
+    return {
+      mimeType: normalizeMimeType(dataMatch[1] || fallbackMime),
+      base64: dataMatch[2],
+    };
   }
 
   try {
     if (typeof FileReader === 'undefined') {
-      return { mimeType: fallbackMime };
+      return { mimeType: normalizeMimeType(fallbackMime) };
     }
     const response = await fetch(uri);
     const blob = await response.blob();
-    const mimeType = blob.type || fallbackMime;
+    const mimeType = normalizeMimeType(blob.type || fallbackMime);
     const base64 = await new Promise<string | undefined>((resolve) => {
       const reader = new FileReader();
       reader.onloadend = () => {
@@ -143,8 +165,67 @@ async function readRawBase64FromUri(
     });
     return { base64, mimeType };
   } catch {
-    return { mimeType: fallbackMime };
+    return { mimeType: normalizeMimeType(fallbackMime) };
   }
+}
+
+/**
+ * Resizes and compresses a captured/picked image into a JPEG payload suitable
+ * for the Cloudflare Worker proxy size limit without modifying the displayed photo URI.
+ */
+async function compressImageForProxy(params: {
+  uri: string;
+  fallbackBase64?: string;
+  fallbackMime?: string;
+}): Promise<{ base64?: string; mimeType: SupportedProxyMimeType }> {
+  const attempts = [
+    { maxDim: 1280, compress: 0.72 },
+    { maxDim: 1024, compress: 0.55 },
+  ];
+
+  for (const attempt of attempts) {
+    try {
+      const context = ImageManipulator.manipulate(params.uri, {
+        maxWidth: attempt.maxDim,
+        maxHeight: attempt.maxDim,
+      });
+      const rendered = await context.renderAsync();
+      const saved = await rendered.saveAsync({
+        compress: attempt.compress,
+        format: SaveFormat.JPEG,
+        base64: true,
+      });
+
+      if (saved.base64) {
+        const cleaned = saved.base64.replace(/\s+/g, '');
+        if (estimateBase64Bytes(cleaned) <= MAX_PROXY_IMAGE_BYTES) {
+          return { base64: cleaned, mimeType: 'image/jpeg' };
+        }
+      }
+    } catch {
+      // Fall through to next attempt or original bytes if ImageManipulator fails.
+      break;
+    }
+  }
+
+  // Fallback to existing base64/URI only if it fits within proxy limits.
+  let rawBase64 =
+    params.fallbackBase64 && params.fallbackBase64.trim()
+      ? params.fallbackBase64.replace(/\s+/g, '')
+      : undefined;
+  let mimeType = normalizeMimeType(params.fallbackMime);
+
+  if (!rawBase64) {
+    const read = await readRawBase64FromUri(params.uri, mimeType);
+    rawBase64 = read.base64?.replace(/\s+/g, '');
+    mimeType = read.mimeType;
+  }
+
+  if (rawBase64 && estimateBase64Bytes(rawBase64) <= MAX_PROXY_IMAGE_BYTES) {
+    return { base64: rawBase64, mimeType };
+  }
+
+  return { base64: undefined, mimeType };
 }
 
 async function tryNativeOcr(uri: string): Promise<string | null> {
@@ -171,11 +252,14 @@ async function tryNativeOcr(uri: string): Promise<string | null> {
 
 async function tryCloudOcr(
   base64?: string,
-  mimeType = 'image/jpeg'
+  mimeType: SupportedProxyMimeType = 'image/jpeg',
+  signal?: AbortSignal
 ): Promise<string | null> {
-  if (!base64) return null;
+  if (!base64 || signal?.aborted) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 16000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort);
+  const timer = setTimeout(() => controller.abort(), 14_000);
   try {
     const body =
       `base64Image=${encodeURIComponent(`data:${mimeType};base64,${base64}`)}` +
@@ -200,67 +284,110 @@ async function tryCloudOcr(
     return null;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
+function mapProxyErrorToExtractCode(kind?: ProxyCallErrorKind): ExtractErrorCode {
+  if (kind === 'aborted') return 'aborted';
+  if (kind === 'rate_limited') return 'rate_limited';
+  if (kind === 'not_configured') return 'ai_not_configured';
+  if (kind === 'auth') return 'ai_auth';
+  if (kind === 'network') return 'network';
+  if (kind === 'unavailable' || kind === 'bad_request') return 'ai_unavailable';
+  return 'no_ingredients';
+}
+
+function mapProxyErrorToPrepareCode(kind?: ProxyCallErrorKind): PrepareErrorCode {
+  if (kind === 'aborted') return 'aborted';
+  if (kind === 'rate_limited') return 'rate_limited';
+  if (kind === 'not_configured') return 'ai_not_configured';
+  if (kind === 'auth') return 'ai_auth';
+  if (kind === 'network') return 'network';
+  return 'ai_unavailable';
+}
+
 /**
- * Extracts ONLY the real INCI ingredients visible in the raw photo.
- * Never resizes, alters, or regenerates the photo, never detects brands
- * automatically, and returns an error if no ingredients list is present.
+ * Compresses the photo and sends it to the PoreCheck AI proxy for Vision OCR.
+ * Falls back safely to on-device OCR (and backup OCR when online) if the proxy
+ * is unconfigured, rate-limited (429), offline, or returns 5xx.
  */
 export async function extractIngredientsFromPhoto(params: {
   uri: string;
   base64?: string;
   mimeType?: string;
-  geminiApiKey?: string;
+  signal?: AbortSignal;
   onProgress?: (stage: string) => void;
   onStage?: (stage: ExtractStageCode) => void;
 }): Promise<ExtractIngredientsOutcome> {
-  const { uri, base64, mimeType, geminiApiKey, onProgress, onStage } = params;
+  const { uri, base64, mimeType, signal, onProgress, onStage } = params;
+  const proxyConfigured = isAiProxyConfigured();
 
-  let rawBase64 = base64 && base64.trim() ? base64.trim() : undefined;
-  let resolvedMime = mimeType || 'image/jpeg';
+  const compressed = await compressImageForProxy({
+    uri,
+    fallbackBase64: base64,
+    fallbackMime: mimeType,
+  });
 
-  if (!rawBase64) {
-    const read = await readRawBase64FromUri(uri, resolvedMime);
-    rawBase64 = read.base64;
-    resolvedMime = read.mimeType;
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      ingredientsText: '',
+      engine: 'none',
+      errorCode: 'aborted',
+    };
   }
 
-  let aiFailureKind: GeminiCallError['kind'] | undefined;
+  let proxyFailureKind: ProxyCallErrorKind | undefined;
 
-  if (geminiApiKey?.trim() && rawBase64) {
+  if (proxyConfigured && compressed.base64) {
     onStage?.('ai_vision');
     onProgress?.('Reading ingredients with AI Vision...');
-    const ai = await extractIngredientsFromImageWithGemini(
-      rawBase64,
-      geminiApiKey,
-      resolvedMime
-    );
+    const ai = await extractIngredientsFromImageWithProxy({
+      base64: compressed.base64,
+      mimeType: compressed.mimeType,
+      signal,
+    });
+
+    if (ai.errorKind === 'aborted') {
+      return {
+        ok: false,
+        ingredientsText: '',
+        engine: 'none',
+        errorCode: 'aborted',
+      };
+    }
 
     if (ai.ok && ai.ingredients.length > 0) {
       return {
         ok: true,
         ingredientsText: ai.ingredients.join(', '),
-        engine: 'gemini',
+        engine: 'proxy_ai',
       };
     }
 
-    // If Gemini explicitly determined there is no ingredients list in the photo, return error directly.
-    if (!ai.hasIngredients && ai.error?.includes('No ingredients list found')) {
+    if (ai.unclear) {
       return {
         ok: false,
         ingredientsText: '',
-        engine: 'gemini',
+        engine: 'proxy_ai',
         error: ai.error,
-        errorCode: 'no_ingredients',
+        errorCode: 'unclear_image',
       };
     }
 
-    aiFailureKind = ai.errorKind;
-    // Fall through to local/cloud OCR only if Gemini itself had a network/key error.
+    proxyFailureKind = ai.errorKind;
     onStage?.('backup_ocr');
     onProgress?.('Switching to backup OCR...');
+  }
+
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      ingredientsText: '',
+      engine: 'none',
+      errorCode: 'aborted',
+    };
   }
 
   onStage?.('local_ocr');
@@ -270,21 +397,25 @@ export async function extractIngredientsFromPhoto(params: {
     ? 'mlkit_vision'
     : 'none';
 
-  if (!rawOcr) {
-    rawOcr = await tryCloudOcr(rawBase64, resolvedMime);
+  // Skip secondary network OCR when the proxy already failed due to no connection/timeout.
+  if (!rawOcr && proxyFailureKind !== 'network') {
+    rawOcr = await tryCloudOcr(compressed.base64, compressed.mimeType, signal);
     if (rawOcr) engine = 'cloud_ocr';
   }
 
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      ingredientsText: '',
+      engine: 'none',
+      errorCode: 'aborted',
+    };
+  }
+
   if (!rawOcr) {
-    const errorCode: ExtractErrorCode = !geminiApiKey?.trim()
+    const errorCode: ExtractErrorCode = !proxyConfigured
       ? 'ai_not_configured'
-      : aiFailureKind === 'auth'
-        ? 'ai_auth'
-        : aiFailureKind === 'network'
-          ? 'network'
-          : aiFailureKind === 'unavailable'
-            ? 'ai_unavailable'
-            : 'no_ingredients';
+      : mapProxyErrorToExtractCode(proxyFailureKind);
     return {
       ok: false,
       ingredientsText: '',
@@ -324,22 +455,22 @@ function isObviouslyInvalidToken(name: string): boolean {
 
 /**
  * Validates every ingredient before navigating to ResultScreen.
- * Accepts real skincare/cosmetic ingredients in any language (INCI or non-INCI),
- * drops packaging/OCR noise, ensures ZERO "Unlisted" items, and rejects obvious gibberish.
+ * Known offline database ingredients work with zero network calls; unknown items
+ * are sent to the PoreCheck AI proxy for clinical scoring.
  */
 export async function prepareIngredientsForAnalysis(params: {
   rawText: string;
   existingDynamicRecords: Record<string, IngredientRecord>;
-  geminiApiKey?: string;
   languageName?: string;
+  signal?: AbortSignal;
   onProgress?: (stage: string) => void;
   onStage?: (stage: 'ai_enrich', count: number) => void;
 }): Promise<PrepareIngredientsOutcome> {
   const {
     rawText,
     existingDynamicRecords,
-    geminiApiKey,
     languageName,
+    signal,
     onProgress,
     onStage,
   } = params;
@@ -377,38 +508,31 @@ export async function prepareIngredientsForAnalysis(params: {
     };
   }
 
-  if (!geminiApiKey?.trim()) {
+  if (!isAiProxyConfigured()) {
     return {
       ok: false,
       newRecords: [],
-      error:
-        'AI ingredient analysis requires EXPO_PUBLIC_GEMINI_API_KEY to be configured for this build.',
+      error: 'Online AI analysis is currently unavailable.',
       errorCode: 'ai_not_configured',
     };
   }
 
   onStage?.('ai_enrich', unknowns.length);
   onProgress?.(`Analyzing ${unknowns.length} ingredient(s) with AI...`);
-  const validation = await validateAndEnrichIngredientsWithGemini(
-    unknowns,
-    geminiApiKey,
-    languageName
-  );
+  const validation = await validateAndEnrichIngredientsWithProxy({
+    ingredientNames: unknowns,
+    languageName,
+    signal,
+  });
 
   if (!validation.ok) {
-    const errorCode: PrepareErrorCode =
-      validation.errorKind === 'auth'
-        ? 'ai_auth'
-        : validation.errorKind === 'network'
-          ? 'network'
-          : 'ai_unavailable';
     return {
       ok: false,
       newRecords: [],
       error:
         validation.error ||
         'Could not analyze ingredients online. Please check your internet connection and try again.',
-      errorCode,
+      errorCode: mapProxyErrorToPrepareCode(validation.errorKind),
     };
   }
 

@@ -3,24 +3,37 @@
 **PoreCheck**, Android, iOS ve Web (**Vercel**) uyumlu, **Expo SDK 58 + React Native + TypeScript** ile geliştirilmiş cilt bakım içerik analiz uygulamasıdır.
 
 ## Özellikler
-- **Gerçek Gemini Vision OCR:** Fotoğraftaki `INGREDIENTS / İÇİNDEKİLER` listesini yüksek doğrulukla okur; içerik listesi olmayan fotoğraflarda hata verir.
-- **Esnek AI İçerik Analizi & Sıfır `Unlisted`:** Resmi INCI adı girilmesi zorunlu değildir. Yerel **101** maddelik sözlük dışındaki tüm gerçek kozmetik/cilt bakım bileşenleri (İngilizce, Türkçe, yaygın isimler, `1,2-Hexanediol` gibi virgüllü kimyasal adlar, `*` organik dipnotlu veya `%` oranlı ifadeler) Gemini AI ile çözümlenip klinik olarak puanlanır; `F.I.L.` / `12M` gibi ambalaj gürültüsü temizlenir ve alakasız/sahte ifadeler reddedilir.
-- **AI Destekli Ingredient Search:** `Search` ekranı yerel sözlük dışında kalan herhangi bir cilt bakım içeriğini (INCI, İngilizce veya Türkçe) Gemini AI ile analiz ederek tam klinik kart olarak sunar ve cihazda önbelleğe alır.
+- **Güvenli AI Proxy Mimarisi (Cloudflare Workers):** İstemci (Expo) kodunda hiçbir gizli Gemini API anahtarı tutulmaz. Fotoğraf okuma, içerik doğrulama, arama ve çeviri istekleri bağımsız [`worker/`](./worker) Cloudflare Worker proxy'sine (`EXPO_PUBLIC_AI_PROXY_URL`) gönderilir; `GEMINI_API_KEY` yalnızca Worker secret olarak saklanır.
+- **Gerçek AI Vision OCR & Görsel Sıkıştırma:** Kamera/galeriden alınan fotoğraf proxy'ye gönderilmeden önce `expo-image-manipulator` ile yeniden boyutlandırılıp JPEG olarak sıkıştırılır (orijinal görüntü ekranda korunur). Proxy erişilemezse, `429`/`5xx` dönerse veya internet yoksa uygulama çökmez; yerleşik 101 maddelik çevrimdışı sözlük ve nazik uyarı mesajları çalışmaya devam eder.
+- **Esnek AI İçerik Analizi & Sıfır `Unlisted`:** Yerel **101** maddelik sözlük dışındaki gerçek kozmetik/cilt bakım bileşenleri proxy üzerinden doğrulanıp puanlanır; `F.I.L.` / `12M` gibi ambalaj gürültüsü temizlenir ve alakasız/sahte ifadeler reddedilir.
+- **AI Destekli Ingredient Search:** `Search` ekranı yerel sözlük dışında kalan cilt bakım içeriklerini proxy üzerinden analiz eder ve cihazda önbelleğe alır; istekler zaman aşımı ve `AbortController` iptal desteğine sahiptir.
 - **İsteğe Bağlı Marka/Ürün Fotoğrafı:** `Scan` ekranında kullanıcı marka ve ürün adını girerse resmi ürün fotoğrafı çevrimiçi aranıp **Result** ve **My Shelf** ekranlarında gösterilir.
-- **Çoklu Dil Desteği (Tier-1 + Türkçe):** `Profile → Language` menüsünden **13 dil** (English, Türkçe, Deutsch, Français, Español, Italiano, Nederlands, Svenska, Dansk, Norsk, Suomi, 日本語, 한국어) anlık olarak seçilir ve cihazda saklanır. Tüm arayüz metinleri, AI arama/analiz açıklamaları ve yerel içeriklerin klinik detayları (INCI adları korunarak) seçili dilde gösterilir.
-- **3 Ücretsiz Tarama & 5 Ücretsiz Arama Hakkı + Paywall:** Ücretsiz kullanıcıların tarama (3 hak) ve `Ingredient Search` arama (5 hak) kotası `AsyncStorage` üzerinde tutulur; kalan haklar ilgili ekranlarda ve Profilde gösterilir. Tarama hakkı dolduğunda Paywall açılır; arama hakkı dolduğunda ise kullanıcı içerik aratmaya devam edebilir ancak sonuçlar bulanık/okunmaz ve kilitli gösterilir. Yıllık plan **3 gün ücretsiz denemeli** ve App Store uyumlu fiyat/yasal bağlantı düzenine sahiptir.
-- **Ham Fotoğraf OCR, Raf Düzenleme & Veri Temizleme:** Kamera/galeriden alınan ham fotoğraflar AI ile yeniden üretilmeden/değiştirilmeden doğrudan içerik okuma akışına gönderilir. `Shelf` ekranında her ürünün marka ve ürün adı düzenlenebilir. `Profile` ayarlarında onaylı **Tüm Verileri Temizle** seçeneği ve `LEGAL_URLS` sabitini kullanan tek bir birleşik **Gizlilik ve Şartlar** modalı bulunur.
-- **Apple App Store & RevenueCat Hazırlığı:** `app.json` içinde hem `ios.bundleIdentifier` hem `android.package` değerleri `"com.porecheck.app"` olarak ayarlanmıştır; `supportsTablet: false`, `ios.config.usesNonExemptEncryption: false`, `ios.privacyManifests` (`PrivacyInfo.xcprivacy`), `expo-notifications` ve Türkçe kamera/galeri izin açıklamaları yapılandırılmıştır. iOS abonelikleri RevenueCat (`pro` entitlement, `$rc_annual` / `$rc_monthly` / `$rc_weekly` paketleri) üzerinden yönetilir; `$rc_annual` 3 gün ücretsiz deneme başladığında 48 saat sonrasına tek seferlik yerel hatırlatma bildirimi planlanır (iptal/yeniden satın alımda önceki bildirimler temizlenir). Yasal bağlantılar `LEGAL_URLS` sabitinde Apple Standard EULA olarak tanımlıdır. Uygulama oylama için native `expo-store-review` kullanılır ve `eas.json` `production` profili `autoIncrement: true` ile Expo SDK 58 (Xcode 26 / iOS 26 uyumlu) için hazırdır.
+- **Çoklu Dil Desteği (Tier-1 + Türkçe):** `Profile → Language` menüsünden **13 dil** (English, Türkçe, Deutsch, Français, Español, Italiano, Nederlands, Svenska, Dansk, Norsk, Suomi, 日本語, 한국어) anlık olarak seçilir ve cihazda saklanır.
+- **3 Ücretsiz Tarama & 5 Ücretsiz Arama Hakkı + Paywall:** Kotalar `AsyncStorage` üzerinde tutulur. `Profile → Clear All Data` yalnızca kayıtlı raf ürünlerini ve cilt profilini siler; ücretsiz hak sayacını ve abonelik durumunu sıfırlamaz.
+- **Apple App Store & RevenueCat Hazırlığı:** `app.json` içinde `ios.bundleIdentifier` ve `android.package` değerleri `"com.porecheck.app"` olarak ayarlanmıştır. iOS abonelikleri RevenueCat (`pro` entitlement) üzerinden yönetilir. Yasal bağlantılar `src/constants/legal.ts` dosyasındadır.
 - **Markalı Açılış Ekranı & İkonlar:** `#0D2B20` koyu orman yeşili **PoreCheck** ikon seti ve Android 12+ uyumlu `expo-splash-screen`.
 
-## Ortam Değişkenleri (`EXPO_PUBLIC_GEMINI_API_KEY`, `EXPO_PUBLIC_RC_IOS_KEY`)
+## Ortam Değişkenleri ve Cloudflare Worker Kurulumu
 
-Güvenlik için API anahtarları herkese açık GitHub deposuna gömülmez ve Profil ekranında anahtar giriş kutusu bulunmaz. Çalıştırmak için:
-- **Vercel Web:** *Project Settings → Environment Variables* içine `EXPO_PUBLIC_GEMINI_API_KEY` ekleyin ve **Redeploy** yapın.
-- **EAS iOS Production Build:** Expo / EAS *Environment Variables* (`production`) içine hem `EXPO_PUBLIC_GEMINI_API_KEY` hem `EXPO_PUBLIC_RC_IOS_KEY` ekleyin, ardından:
+### 1. Cloudflare Worker Proxy (`worker/`)
+Detaylı güvenlik ve deploy rehberi için [`worker/README.md`](./worker/README.md) dosyasına bakın:
+```bash
+cd worker
+npm install
+npx wrangler login
+npx wrangler secret put GEMINI_API_KEY
+npm run deploy
+```
+
+### 2. İstemci (Expo) Ortam Değişkenleri
+`.env.example` dosyasında yalnızca `EXPO_PUBLIC_AI_PROXY_URL` bulunur.
+- **Yerel geliştirme:** `.env.local` içine `EXPO_PUBLIC_AI_PROXY_URL=https://<worker-adiniz>.workers.dev` ekleyin (Git'e gönderilmez).
+- **Vercel Web:** *Project Settings → Environment Variables* içine `EXPO_PUBLIC_AI_PROXY_URL` ekleyin ve **Redeploy** yapın.
+- **EAS iOS/Android Build:** Expo / EAS *Environment Variables* (`production`) içine `EXPO_PUBLIC_AI_PROXY_URL` (ve iOS abonelikleri için istemciye yönelik herkese açık RevenueCat anahtarı `EXPO_PUBLIC_RC_IOS_KEY`) ekleyin, ardından:
   ```bash
   npx eas-cli@latest build -p ios --profile production
   ```
-- **Yerel geliştirme:** `.env.local` içine `EXPO_PUBLIC_GEMINI_API_KEY=...` ve `EXPO_PUBLIC_RC_IOS_KEY=...` tanımlayın (Git'e gönderilmez).
+
+> **Not:** `expo-image-manipulator` native modül içerdiğinden, güncelleme sonrası yeni bir development/production EAS build alınmalıdır.
 
 Detaylı ekran akışı için [PLAN.md](./PLAN.md) dosyasına bakabilirsiniz.

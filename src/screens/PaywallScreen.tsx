@@ -137,6 +137,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
   const [infoModal, setInfoModal] = useState<{
     title: string;
     body: string;
+    exitOnClose?: boolean;
   } | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
 
@@ -333,6 +334,7 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
       setInfoModal({
         title: t('paywall.restoreTitle'),
         body: res.isPro ? t('paywall.restoreActive') : t('paywall.restoreNone'),
+        exitOnClose: res.isPro && mode !== 'manage',
       });
     } finally {
       setIsRestoring(false);
@@ -387,7 +389,11 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
               <Text style={styles.limitBannerText}>
                 {limitSource === 'search'
                   ? t('paywall.searchLimitBanner', { limit: FREE_SEARCH_LIMIT })
-                  : t('paywall.limitBanner', { limit: FREE_SCAN_LIMIT })}
+                  : limitSource === 'conflicts'
+                    ? t('paywall.conflictsLimitBanner')
+                    : limitSource === 'routine_ai'
+                      ? t('paywall.routineAiLimitBanner')
+                      : t('paywall.limitBanner', { limit: FREE_SCAN_LIMIT })}
               </Text>
             </View>
           )}
@@ -610,18 +616,30 @@ export const PaywallScreen: React.FC<Props> = ({ navigation, route }) => {
         visible={infoModal !== null}
         transparent
         animationType="fade"
-        onRequestClose={() => setInfoModal(null)}
+        onRequestClose={() => {
+          const shouldExit = Boolean(infoModal?.exitOnClose);
+          setInfoModal(null);
+          if (shouldExit) exitToMain();
+        }}
       >
         <Pressable
           style={styles.modalBackdrop}
-          onPress={() => setInfoModal(null)}
+          onPress={() => {
+            const shouldExit = Boolean(infoModal?.exitOnClose);
+            setInfoModal(null);
+            if (shouldExit) exitToMain();
+          }}
         >
           <Pressable style={styles.modalCard} onPress={() => undefined}>
             <Text style={styles.modalTitle}>{infoModal?.title}</Text>
             <Text style={styles.modalBody}>{infoModal?.body}</Text>
             <TouchableOpacity
               style={styles.modalBtn}
-              onPress={() => setInfoModal(null)}
+              onPress={() => {
+                const shouldExit = Boolean(infoModal?.exitOnClose);
+                setInfoModal(null);
+                if (shouldExit) exitToMain();
+              }}
             >
               <Text style={styles.modalBtnText}>{t('common.gotIt')}</Text>
             </TouchableOpacity>

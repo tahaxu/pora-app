@@ -24,6 +24,7 @@ export const en = {
   'tabs.scan': 'Scan',
   'tabs.search': 'Search',
   'tabs.shelf': 'Shelf',
+  'tabs.routine': 'Routine',
   'tabs.profile': 'Profile',
 
   // Skin types
@@ -60,6 +61,7 @@ export const en = {
   'category.Cleanser': 'Cleanser',
   'category.Serum': 'Serum',
   'category.Sunscreen': 'Sunscreen',
+  'category.Exfoliant': 'Exfoliant',
   'category.Eye Care': 'Eye Care',
   'category.Toner': 'Toner',
   'category.Mask': 'Mask',
@@ -94,6 +96,8 @@ export const en = {
     'AI service is temporarily unavailable. Please try again later.',
   'errors.aiUnavailable':
     'Could not reach PoreCheck AI. Check your internet connection and try again.',
+  'errors.aiRateLimited':
+    'Too many requests right now. Please wait a moment and try again.',
   'errors.network': 'Network error. Check your connection and try again.',
 
   // Welcome
@@ -142,6 +146,8 @@ export const en = {
   'paywall.closeLabel': 'Close paywall',
   'paywall.limitBanner': 'You have used all {limit} free scans',
   'paywall.searchLimitBanner': 'You have used all {limit} free ingredient searches',
+  'paywall.conflictsLimitBanner': 'Upgrade to PRO to view ingredient conflict details',
+  'paywall.routineAiLimitBanner': 'Upgrade to PRO to unlock AI Routine Builder',
   'paywall.headline': 'Never miss an acne trigger again',
   'paywall.timeline1': 'Today: Full access unlocked',
   'paywall.timeline2': 'Day 2: Reminder before renewal',
@@ -260,6 +266,8 @@ export const en = {
   'scan.defaultProductName': 'Scanned Product',
   'scan.errorNoIngredients':
     'No ingredients list found in this image. Please capture a clear photo of the INGREDIENTS label.',
+  'scan.errorUnclearImage':
+    'The photo is too blurry or unclear to read the ingredients. Please retake it in good light.',
   'scan.errorProcessImage':
     'Could not process this image. Please retake with a closer, well-lit photo of the ingredients list.',
   'scan.errorCameraDenied':
@@ -314,6 +322,9 @@ export const en = {
   'result.emptySafe': 'No safe ingredients in this list.',
   'result.scanAnother': 'Scan Another Product',
   'result.disclaimer': 'PoreCheck clinical reference • Not medical advice.',
+  'result.noIngredientsTitle': 'No ingredients added yet',
+  'result.noIngredientsBody': 'Scan or paste this product’s ingredient list to calculate its score and check for active conflicts.',
+  'result.noIngredientsCta': 'Scan or Paste Ingredients',
 
   // Ingredient detail modal
   'ingredient.eyebrow': 'INGREDIENT PROFILE',
@@ -373,6 +384,81 @@ export const en = {
   'shelf.editBrandLabel': 'BRAND (OPTIONAL)',
   'shelf.editNameLabel': 'PRODUCT NAME',
   'shelf.editNameRequired': 'Please enter a product name.',
+  'shelf.wishlistBtn': 'Wishlist',
+  'shelf.statusNoIngredients': 'No list',
+  'shelf.addIngredients': 'Add list →',
+
+  // Wishlist
+  'wishlist.headline': 'Wishlist',
+  'wishlist.subtitle': 'Save products you plan to try',
+  'wishlist.addBtn': 'Add Product',
+  'wishlist.addModalTitle': 'Add to Wishlist',
+  'wishlist.editModalTitle': 'Edit Wishlist Item',
+  'wishlist.brandLabel': 'BRAND (REQUIRED)',
+  'wishlist.nameLabel': 'PRODUCT NAME (REQUIRED)',
+  'wishlist.categoryLabel': 'CATEGORY',
+  'wishlist.notesLabel': 'NOTE (OPTIONAL)',
+  'wishlist.notesPlaceholder': 'Why you want it, store link, or shade...',
+  'wishlist.brandRequired': 'Please enter a brand name.',
+  'wishlist.nameRequired': 'Please enter a product name.',
+  'wishlist.moveToShelf': 'Add to My Shelf',
+  'wishlist.deleteBtn': 'Delete',
+  'wishlist.deleteTitle': 'Remove from Wishlist?',
+  'wishlist.deleteBody': 'Are you sure you want to remove “{name}” from your wishlist?',
+  'wishlist.duplicateTitle': 'Already on My Shelf',
+  'wishlist.duplicateBody': '“{name}” is already saved in My Shelf.',
+  'wishlist.movedBanner': '“{name}” moved to My Shelf.',
+  'wishlist.goToShelf': 'Open Shelf',
+  'wishlist.emptyTitle': 'Your wishlist is empty',
+  'wishlist.emptyBody': 'Save skincare products you want to buy later and move them to My Shelf in one tap.',
+
+  // Ingredient conflicts
+  'conflicts.cardTitle': 'Ingredient Conflict Warning',
+  'conflicts.routineCardTitle': 'Routine Conflict Warning',
+  'conflicts.countOne': '{count} conflict',
+  'conflicts.countMany': '{count} conflicts',
+  'conflicts.severityHigh': 'High irritation risk',
+  'conflicts.severityMedium': 'Use with caution',
+  'conflicts.shelfPairMessage': '{ingredientA} in {productA} conflicts with {ingredientB} in {productB}; using them together is not recommended.',
+  'conflicts.routinePairMessage': 'In your {slot} routine, {ingredientA} in {productA} conflicts with {ingredientB} in {productB}; using them together is not recommended.',
+  'conflicts.tipSeparateOrAlternate': 'Consider alternating nights or separating them into morning and evening routines to lower irritation risk. Consult a dermatologist if sensitivity persists.',
+  'conflicts.tipBpoRetinoid': 'Using them together may increase dryness or reduce effectiveness. Consider morning vs. evening separation or alternating days, and consult a dermatologist if needed.',
+  'conflicts.tipVitcRetinoid': 'Consider Vitamin C in the morning and retinoid in the evening to reduce potential irritation and keep your routine gentler.',
+  'conflicts.tipMultipleAcids': 'Layering multiple strong exfoliating acids may stress the skin barrier. Consider using them on alternate days and consult a dermatologist if irritation occurs.',
+  'conflicts.tipVitcAcid': 'Combining acidic Vitamin C with exfoliating acids may increase stinging or sensitivity. Try separating into morning and evening or alternating days.',
+  'conflicts.tipBpoVitc': 'Benzoyl peroxide may oxidize Vitamin C and heighten irritation. Consider applying them at different times of day.',
+  'conflicts.tipBpoAcid': 'Using benzoyl peroxide together with exfoliating acids may cause excessive dryness or redness. Consider alternating days or consulting a dermatologist.',
+  'conflicts.tipDoubleRetinoid': 'Using two retinoid products together increases the risk of dryness and peeling. Stick to one retinoid per routine or alternate nights.',
+  'conflicts.tipCopperPeptide': 'Strong acids or Vitamin C may reduce copper peptide stability and increase sensitivity. Consider using them in separate morning/evening routines.',
+  'conflicts.lockedSubtitle': 'Active ingredients in your products may conflict.',
+  'conflicts.unlockCta': 'See Conflict Details with PRO',
+  'conflicts.disclaimer': 'Informational cosmetic guidance only — not medical advice. Consult a dermatologist for persistent irritation.',
+
+  // Routine
+  'routine.headline': 'My Routine',
+  'routine.subtitle': 'Organize products into Morning, Noon & Evening',
+  'routine.morning': 'Morning',
+  'routine.noon': 'Noon',
+  'routine.evening': 'Evening',
+  'routine.morningHint': 'Cleanse, protect & hydrate',
+  'routine.noonHint': 'Sunscreen reapply & light refresh',
+  'routine.eveningHint': 'Repair, treat & nourish',
+  'routine.addProduct': 'Add product',
+  'routine.removeProduct': 'Remove from routine',
+  'routine.emptySlot': 'No products added to this time slot yet.',
+  'routine.pickerTitle': 'Add to {slot}',
+  'routine.emptyShelfTitle': 'Your shelf is empty',
+  'routine.emptyShelfBody': 'Add or scan at least one product on My Shelf before building your routine.',
+  'routine.aiTitle': 'AI Routine Builder',
+  'routine.aiSubtitle': 'Sorts your My Shelf products into conflict-free Morning, Noon & Evening steps.',
+  'routine.aiCta': 'Build Routine with AI',
+  'routine.aiBuilding': 'Building your routine...',
+  'routine.aiSuccess': 'Your routine was updated to avoid active ingredient conflicts.',
+  'routine.aiFallbackLocal': 'AI service is unavailable right now. A conflict-free routine was built locally from your shelf.',
+  'routine.aiFallbackRateLimited': 'AI service is busy right now. A conflict-free routine was built locally from your shelf.',
+  'routine.overwriteTitle': 'Replace current routine?',
+  'routine.overwriteBody': 'This will replace your current Morning, Noon, and Evening products with a newly organized routine.',
+  'routine.overwriteConfirm': 'Replace',
 
   // Profile
   'profile.headline': 'Profile',

@@ -15,10 +15,12 @@ import { OnboardingSkinTypeScreen } from './src/screens/OnboardingSkinTypeScreen
 import { PaywallScreen } from './src/screens/PaywallScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 import { ResultScreen } from './src/screens/ResultScreen';
+import { RoutineScreen } from './src/screens/RoutineScreen';
 import { ScanScreen } from './src/screens/ScanScreen';
 import { SearchScreen } from './src/screens/SearchScreen';
 import { ShelfScreen } from './src/screens/ShelfScreen';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
+import { WishlistScreen } from './src/screens/WishlistScreen';
 import { COLORS } from './src/theme/theme';
 
 if (Platform.OS !== 'web') {
@@ -38,6 +40,7 @@ function MainTabsNavigator() {
       <Tab.Screen name="Scan" component={ScanScreen} />
       <Tab.Screen name="Search" component={SearchScreen} />
       <Tab.Screen name="Shelf" component={ShelfScreen} />
+      <Tab.Screen name="Routine" component={RoutineScreen} />
       <Tab.Screen name="Profile" component={ProfileScreen} />
     </Tab.Navigator>
   );
@@ -85,6 +88,7 @@ function AppNavigator() {
         />
         <Stack.Screen name="MainTabs" component={MainTabsNavigator} />
         <Stack.Screen name="Result" component={ResultScreen} />
+        <Stack.Screen name="Wishlist" component={WishlistScreen} />
       </Stack.Navigator>
     </NavigationContainer>
   );
